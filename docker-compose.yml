@@ -1,0 +1,38 @@
+services:
+  engine:
+    build:
+      context: ./engine
+      dockerfile: Dockerfile
+    container_name: lipisync-engine
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - lipisync_models:/app/models_cache
+    restart: unless-stopped
+    # Uncomment the block below if running on a machine with an NVIDIA GPU:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+  web:
+    image: node:20-alpine
+    container_name: lipisync-web
+    working_dir: /app
+    volumes:
+      - ./web:/app
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_ENGINE_URL=http://localhost:8000
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    depends_on:
+      - engine
+
+volumes:
+  lipisync_models:
