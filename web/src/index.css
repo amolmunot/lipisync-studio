@@ -2,61 +2,60 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Zero-glitch word transitions */
-@keyframes ls-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes ls-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes ls-blur { from { opacity: 0; filter: blur(10px); transform: scale(1.06); } to { opacity: 1; filter: blur(0); transform: scale(1); } }
-@keyframes ls-elastic { 0% { opacity: 0; transform: scale(0.65); } 70% { opacity: 1; transform: scale(1.08); } 100% { opacity: 1; transform: scale(1); } }
-@keyframes ls-wipe { from { opacity: 0; clip-path: inset(100% 0 0 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
-@keyframes ls-glide { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: translateX(0); } }
-@keyframes ls-flip { from { opacity: 0; transform: perspective(400px) rotateX(-75deg); } to { opacity: 1; transform: perspective(400px) rotateX(0); } }
-
-/* Continuous motion effects */
-@keyframes ls-wobble { 0%, 100% { transform: rotate(-1.8deg) translateY(0); } 50% { transform: rotate(1.8deg) translateY(-2px); } }
-@keyframes ls-float { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-5px); } }
-@keyframes ls-pulse { 0%, 100% { filter: drop-shadow(0 0 6px currentColor); } 50% { filter: drop-shadow(0 0 18px currentColor); } }
-@keyframes ls-heartbeat { 0%, 100% { transform: scale(1); } 30% { transform: scale(1.07); } 60% { transform: scale(0.99); } }
-
-/* Bonus Alaap / Sustained Note Visual Effects */
-@keyframes ls-alaap-bloom {
-  0% { filter: drop-shadow(0 0 4px rgba(255,215,120,0.4)); transform: scale(1); }
-  50% { filter: drop-shadow(0 0 22px rgba(255,190,110,0.95)); transform: scale(1.07); }
-  100% { filter: drop-shadow(0 0 12px rgba(255,215,120,0.65)); transform: scale(1.03); }
-}
-@keyframes ls-alaap-stretch {
-  0% { letter-spacing: 0em; transform: scale(1); }
-  100% { letter-spacing: 0.14em; transform: scale(1.06); }
-}
-@keyframes ls-alaap-shimmer {
-  0% { filter: hue-rotate(0deg) drop-shadow(0 0 8px rgba(244,114,182,0.7)); transform: translateY(0); }
-  50% { filter: hue-rotate(25deg) drop-shadow(0 0 20px rgba(251,191,36,0.95)); transform: translateY(-3px); }
-  100% { filter: hue-rotate(0deg) drop-shadow(0 0 10px rgba(244,114,182,0.75)); transform: translateY(-1px); }
-}
-@keyframes ls-alaap-aura {
-  0% { text-shadow: 0 0 6px rgba(168,85,247,0.4), 0 0 14px rgba(236,72,153,0.3); }
-  100% { text-shadow: 0 0 18px rgba(255,255,255,0.95), 0 0 36px rgba(236,72,153,0.9); }
+:root {
+  --ls-dur: 260ms;
+  --alaap-dur: 1.8s;
 }
 
-.ls-tr-silk_fade { animation: ls-fade var(--ls-dur, 260ms) ease-out both; }
-.ls-tr-smooth_rise { animation: ls-rise var(--ls-dur, 280ms) cubic-bezier(0.22,1,0.36,1) both; }
-.ls-tr-blur_dissolve { animation: ls-blur var(--ls-dur, 320ms) ease-out both; }
-.ls-tr-elastic_pop { animation: ls-elastic var(--ls-dur, 300ms) cubic-bezier(0.34,1.56,0.64,1) both; }
-.ls-tr-mask_wipe_up { animation: ls-wipe var(--ls-dur, 280ms) ease-out both; }
-.ls-tr-glide_right { animation: ls-glide var(--ls-dur, 280ms) ease-out both; }
-.ls-tr-flip_3d { animation: ls-flip var(--ls-dur, 320ms) ease-out both; }
+@keyframes lsRise {
+  from { opacity: 0; transform: translateY(10px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes lsPop {
+  0% { opacity: 0; transform: scale(0.65); }
+  70% { opacity: 1; transform: scale(1.08); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes lsSlideLeft {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes lsFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
-.ls-mo-wobble { animation: ls-wobble 2.2s ease-in-out infinite; }
-.ls-mo-lofi_float { animation: ls-float 3.2s ease-in-out infinite; }
-.ls-mo-neon_pulse { animation: ls-pulse 2.0s ease-in-out infinite; }
-.ls-mo-heartbeat { animation: ls-heartbeat 1.5s ease-in-out infinite; }
+.ls-tr-smooth_rise { animation: lsRise var(--ls-dur) cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ls-tr-pop_bounce { animation: lsPop var(--ls-dur) cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.ls-tr-slide_left { animation: lsSlideLeft var(--ls-dur) ease-out both; }
+.ls-tr-fade { animation: lsFade var(--ls-dur) ease-out both; }
 
-.ls-alaap-ethereal_bloom { animation: ls-alaap-bloom var(--alaap-dur, 1.8s) ease-in-out forwards; }
-.ls-alaap-letter_stretch { animation: ls-alaap-stretch var(--alaap-dur, 1.8s) ease-out forwards; }
-.ls-alaap-golden_shimmer { animation: ls-alaap-shimmer var(--alaap-dur, 1.8s) ease-in-out infinite; }
-.ls-alaap-aura_pulse { animation: ls-alaap-aura var(--alaap-dur, 1.8s) ease-in-out alternate infinite; }
+@keyframes lsFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+@keyframes lsPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.05); }
+}
+@keyframes lsDrift {
+  0%, 100% { transform: translateX(0px); }
+  50% { transform: translateX(3px); }
+}
 
-/* Custom sleek scrollbars */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: #101018; }
-::-webkit-scrollbar-thumb { background: #2d2d3f; border-radius: 999px; }
-::-webkit-scrollbar-thumb:hover { background: #4b4b68; }
+.ls-mo-float { animation: lsFloat 2.8s ease-in-out infinite; }
+.ls-mo-pulse { animation: lsPulse 2.2s ease-in-out infinite; }
+.ls-mo-drift { animation: lsDrift 3.2s ease-in-out infinite; }
+
+@keyframes lsAlaapBloom {
+  0%, 100% { text-shadow: 0 0 12px rgba(251, 191, 36, 0.55), 0 2px 14px rgba(0, 0, 0, 0.9); transform: scale(1); }
+  50% { text-shadow: 0 0 26px rgba(245, 158, 11, 0.95), 0 0 42px rgba(217, 70, 239, 0.45); transform: scale(1.07); }
+}
+@keyframes lsAlaapShimmer {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.32) drop-shadow(0 0 10px rgba(253, 224, 71, 0.7)); }
+}
+
+.ls-alaap-ethereal_bloom { animation: lsAlaapBloom var(--alaap-dur) ease-in-out infinite; }
+.ls-alaap-golden_shimmer { animation: lsAlaapShimmer var(--alaap-dur) ease-in-out infinite; }
+.ls-alaap-neon_pulse { animation: lsAlaapBloom calc(var(--alaap-dur) * 0.75) ease-in-out infinite; }

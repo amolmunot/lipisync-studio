@@ -1,76 +1,61 @@
+const DEVA_RX = /[\u0900-\u097F]/;
+
+export function getWordDisplayText(word, scriptMode = 'mix', wIdx = 0, lIdx = 0) {
+  const en = word.en || word.raw || word.hi || '';
+  const hi = word.hi || word.raw || word.en || '';
+  switch (scriptMode) {
+    case 'english':
+      return en;
+    case 'devanagari':
+      return hi;
+    case 'alternate_line':
+      return lIdx % 2 === 0 ? en : hi;
+    case 'alternate_word':
+      return wIdx % 2 === 0 ? en : hi;
+    case 'alaap_focus':
+      return word.is_alaap ? hi : en;
+    case 'random_mix':
+      return (wIdx + lIdx) % 2 === 0 ? hi : en;
+    case 'mix':
+    default:
+      return word.script === 'hi' ? hi : en;
+  }
+}
+
 function fmtSrtTime(sec) {
   const s = Math.max(0, Number(sec) || 0);
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
-  const secs = Math.floor(s % 60);
+  const r = Math.floor(s % 60);
   const ms = Math.round((s - Math.floor(s)) * 1000);
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
 }
 
 function fmtVttTime(sec) {
   return fmtSrtTime(sec).replace(',', '.');
 }
 
-function deterministicPickHi(word, wordIndex = 0, lineIndex = 0) {
-  const seedStr = `${lineIndex}-${wordIndex}-${word?.en || ''}-${word?.hi || ''}`;
-  let hash = 0;
-  for (let i = 0; i < seedStr.length; i++) {
-    hash = ((hash << 5) - hash + seedStr.charCodeAt(i)) | 0;
-  }
-  return Math.abs(hash) % 2 === 0;
-}
-
-export function getWordDisplayText(word, scriptMode = 'mix', wordIndex = 0, lineIndex = 0) {
-  if (!word) return '';
-  if (scriptMode === 'hinglish') return word.en ?? word.hi ?? '';
-  if (scriptMode === 'devanagari') return word.hi ?? word.en ?? '';
-  if (scriptMode === 'random_mix') {
-    if (!word.en) return word.hi ?? '';
-    if (!word.hi) return word.en;
-    return deterministicPickHi(word, wordIndex, lineIndex) ? word.hi : word.en;
-  }
-  if (scriptMode === 'alternate_words') {
-    return wordIndex % 2 === 1 ? (word.hi ?? word.en ?? '') : (word.en ?? word.hi ?? '');
-  }
-  if (scriptMode === 'alternate_lines') {
-    return lineIndex % 2 === 1 ? (word.hi ?? word.en ?? '') : (word.en ?? word.hi ?? '');
-  }
-  if (scriptMode === 'alaap_devanagari') {
-    return word.is_alaap ? (word.hi ?? word.en ?? '') : (word.en ?? word.hi ?? '');
-  }
-  // Default 'mix'
-  return word.script === 'hi' ? (word.hi ?? word.en ?? '') : (word.en ?? word.hi ?? '');
-}
-
 export function exportSRT(lines, scriptMode = 'mix') {
   return lines
-    .map((line, lIdx) => {
-      const text = line.words.map((w, wIdx) => getWordDisplayText(w, scriptMode, wIdx, lIdx)).join(' ');
-      return `${lIdx + 1}\n${fmtSrtTime(line.start)} --> ${fmtSrtTime(line.display_end || line.end)}\n${text}\n`;
+    .map((line, i) => {
+      const text = line.words.map((w, wi) => getWordDisplayText(w, scriptMode, wi, i)).join(' ');
+      return `${i + 1}\n${fmtSrtTime(line.start)} --> ${fmtSrtTime(line.display_end || line.end)}\n${text}`;
     })
-    .join('\n');
+    .join('\n\n');
 }
 
 export function exportVTT(lines, scriptMode = 'mix') {
   const body = lines
-    .map((line, lIdx) => {
-      const text = line.words.map((w, wIdx) => getWordDisplayText(w, scriptMode, wIdx, lIdx)).join(' ');
-      return `${fmtVttTime(line.start)} --> ${fmtVttTime(line.display_end || line.end)}\n${text}\n`;
+    .map((line, i) => {
+      const text = line.words.map((w, wi) => getWordDisplayText(w, scriptMode, wi, i)).join(' ');
+      return `${fmtVttTime(line.start)} --> ${fmtVttTime(line.display_end || line.end)}\n${text}`;
     })
-    .join('\n');
+    .join('\n\n');
   return `WEBVTT\n\n${body}`;
 }
 
-export function exportProjectJSON(projectState) {
-  return JSON.stringify(
-    {
-      format: 'lipisync-project-v7',
-      exportedAt: new Date().toISOString(),
-      ...projectState,
-    },
-    null,
-    2
-  );
+export function exportProjectJSON(payload) {
+  return JSON.stringify({ version: '6.1.0', ...payload }, null, 2);
 }
 
 export function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') {
@@ -84,119 +69,91 @@ export function downloadTextFile(filename, content, mime = 'text/plain;charset=u
 }
 
 export async function exportWebMVideo({
-  mediaEl,
-  mediaIsVideo = false,
-  duration = 10,
-  lines = [],
-  scriptMode = 'mix',
-  revealMode = 'buildup_highlight',
-  alaapVisualEffect = 'ethereal_bloom',
-  latinFont = 'Playfair Display',
-  devanagariFont = 'Rozha One',
-  primaryColor = '#ffffff',
-  accentColor = '#fbbf24',
-  boxY = 56,
-  syncOffset = 0,
-  onProgress = () => {},
+  mediaEl, mediaIsVideo, duration, lines, scriptMode, revealMode,
+  alaapVisualEffect, latinFont, devanagariFont, primaryColor, accentColor,
+  boxY, syncOffset, onProgress,
 }) {
-  const width = 720;
-  const height = 1280;
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = 720;
+  canvas.height = 1280;
   const ctx = canvas.getContext('2d');
 
   const stream = canvas.captureStream(30);
+  if (mediaEl && typeof mediaEl.captureStream === 'function') {
+    try {
+      const mediaStream = mediaEl.captureStream();
+      mediaStream.getAudioTracks().forEach((t) => stream.addTrack(t));
+    } catch {}
+  }
+
   const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
     ? 'video/webm;codecs=vp9'
     : 'video/webm';
-  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_500_000 });
+  const recorder = new MediaRecorder(stream, { mimeType });
   const chunks = [];
-  recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
 
-  const totalDur = Math.max(1, Number(duration) || 10);
-  const fps = 30;
-  const totalFrames = Math.ceil(totalDur * fps);
+  const done = new Promise((resolve) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+  });
 
   recorder.start();
+  const totalSec = Math.min(duration || 10, 60);
+  const startWall = performance.now();
 
-  for (let frame = 0; frame <= totalFrames; frame++) {
-    const t = Math.min(totalDur, frame / fps);
-    const effT = t + syncOffset;
-
-    if (mediaEl && mediaIsVideo && mediaEl.readyState >= 2) {
-      mediaEl.currentTime = t;
-      await new Promise((r) => setTimeout(r, 12));
-      ctx.drawImage(mediaEl, 0, 0, width, height);
-    } else {
-      const grad = ctx.createLinearGradient(0, 0, 0, height);
-      grad.addColorStop(0, '#1a102b');
-      grad.addColorStop(0.5, '#121324');
-      grad.addColorStop(1, '#090910');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
-    }
-
-    const activeLineIndex = lines.findIndex((l) => effT >= l.start && effT <= (l.display_end || l.end));
-    const activeLine = activeLineIndex >= 0 ? lines[activeLineIndex] : null;
-    if (activeLine) {
-      const indexedVisibleWords = activeLine.words
-        .map((w, wIdx) => ({ w, wIdx }))
-        .filter(({ w }) => {
-          if (revealMode === 'word_pop') return effT >= w.start && effT <= w.end;
-          if (revealMode === 'karaoke_line') return true;
-          return effT >= w.start;
-        });
-
-      const baseY = (boxY / 100) * height + 40;
-      const rendered = indexedVisibleWords.map(({ w, wIdx }) => {
-        const txt = getWordDisplayText(w, scriptMode, wIdx, activeLineIndex);
-        const isDeva = /[\u0900-\u097F]/.test(txt);
-        const isActive = effT >= w.start && effT <= w.end;
-        const size = Math.round(48 * (w.scale || 1) * (isDeva ? 1.12 : 1));
-        const font = `bold ${size}px "${isDeva ? devanagariFont : latinFont}", sans-serif`;
-        ctx.font = font;
-        const wPx = ctx.measureText(txt).width;
-        return { w, txt, isActive, size, font, wPx };
-      });
-
-      const gap = 18;
-      const totalW = rendered.reduce((acc, item) => acc + item.wPx, 0) + Math.max(0, rendered.length - 1) * gap;
-      let cursorX = (width - totalW) / 2;
-
-      for (const item of rendered) {
-        ctx.font = item.font;
-        ctx.textBaseline = 'middle';
-        ctx.shadowColor = item.isActive && item.w.is_alaap && alaapVisualEffect !== 'off'
-          ? 'rgba(251, 191, 36, 0.95)'
-          : 'rgba(0, 0, 0, 0.88)';
-        ctx.shadowBlur = item.isActive && item.w.is_alaap ? 28 : 16;
-        ctx.fillStyle = item.isActive && (revealMode === 'buildup_highlight' || revealMode === 'karaoke_line')
-          ? accentColor
-          : primaryColor;
-        ctx.fillText(item.txt, cursorX, baseY);
-        cursorX += item.wPx + gap;
-      }
-      ctx.shadowBlur = 0;
-    }
-
-    if (frame % 5 === 0) {
-      onProgress(Math.min(99, Math.round((frame / totalFrames) * 100)));
-      await new Promise((r) => setTimeout(r, 0));
-    }
+  if (mediaEl) {
+    mediaEl.currentTime = 0;
+    mediaEl.play().catch(() => {});
   }
 
   await new Promise((resolve) => {
-    recorder.onstop = resolve;
-    recorder.stop();
+    const tick = () => {
+      const elapsed = (performance.now() - startWall) / 1000;
+      const t = mediaEl ? mediaEl.currentTime : elapsed;
+      const eff = t + (syncOffset || 0);
+
+      const grad = ctx.createLinearGradient(0, 0, 0, 1280);
+      grad.addColorStop(0, '#1e1033');
+      grad.addColorStop(0.5, '#121120');
+      grad.addColorStop(1, '#08080e');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 720, 1280);
+
+      if (mediaEl && mediaIsVideo && mediaEl.readyState >= 2) {
+        ctx.drawImage(mediaEl, 0, 0, 720, 1280);
+      }
+
+      const lineIdx = lines.findIndex((l) => eff >= l.start && eff <= (l.display_end || l.end));
+      const line = lineIdx >= 0 ? lines[lineIdx] : null;
+      if (line) {
+        const yPos = (boxY / 100) * 1280;
+        const text = line.words
+          .filter((w) => revealMode === 'word_pop' ? (eff >= w.start && eff <= w.end) : true)
+          .map((w, wi) => getWordDisplayText(w, scriptMode, wi, lineIdx))
+          .join(' ');
+        const isDeva = DEVA_RX.test(text);
+        ctx.font = `700 44px "${isDeva ? devanagariFont : latinFont}", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.shadowColor = line.has_alaap && alaapVisualEffect !== 'off' ? accentColor : 'rgba(0,0,0,0.9)';
+        ctx.shadowBlur = line.has_alaap ? 28 : 16;
+        ctx.fillStyle = line.has_alaap ? accentColor : primaryColor;
+        ctx.fillText(text, 360, yPos);
+        ctx.shadowBlur = 0;
+      }
+
+      onProgress?.(Math.min(99, Math.round((t / totalSec) * 100)));
+      if (t >= totalSec || (mediaEl && mediaEl.ended)) {
+        resolve();
+      } else {
+        requestAnimationFrame(tick);
+      }
+    };
+    requestAnimationFrame(tick);
   });
 
-  onProgress(100);
-  const blob = new Blob(chunks, { type: 'video/webm' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'lipisync-reel.webm';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  recorder.stop();
+  if (mediaEl) mediaEl.pause();
+  const blob = await done;
+  onProgress?.(100);
+  downloadTextFile('lipisync-reel.webm', blob, mimeType);
 }
