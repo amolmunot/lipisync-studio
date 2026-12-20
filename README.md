@@ -98,7 +98,7 @@ Open `http://localhost:5173`, upload any song or video, and start creating!
         │  • Hard-locks all other lyrics & exact timestamps in Python
         ▼
 [LipiSync Web Studio (/web)]
-        │  • 40 categorized creator, comic, luxe, cyber, retro, desi, Instagram, Filmora, CapCut, and Signature templates
+        │  • 48 categorized creator, comic, luxe, cyber, retro, desi, Instagram, IG Edits, Filmora, CapCut, Premiere, Aesthetic, and Signature templates
         │  • Template-accurate animated previews and a zero-jump resizable drag box
         │  • Automatic Alaap Visual Bloom / Letter-Stretch / Shimmer
         │  • Export: 9:16 .WebM Video, .SRT, .VTT, .JSON

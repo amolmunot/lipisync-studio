@@ -1062,13 +1062,10 @@ async function transcribeWithGroqHybrid({
 const TEMPLATE_PREVIEW_LINE = {
   id: 'template-preview-line',
   start: 0,
-  end: 4,
+  end: 1.95,
   words: [
-    { id: 'preview-1', en: 'Raat', hi: 'रात', raw: 'Raat', script: 'en', start: 0.12, end: 0.66 },
-    { id: 'preview-2', en: 'ki', hi: 'की', raw: 'ki', script: 'hi', start: 0.74, end: 1.28 },
-    { id: 'preview-3', en: 'khamoshi', hi: 'ख़ामोशी', raw: 'khamoshi', script: 'en', start: 1.36, end: 1.9 },
-    { id: 'preview-4', en: 'mein', hi: 'में', raw: 'mein', script: 'hi', start: 1.98, end: 2.52 },
-    { id: 'preview-5', en: 'tum', hi: 'तुम', raw: 'tum', script: 'hi', is_alaap: true, start: 2.6, end: 3.14 },
+    { id: 'preview-1', en: 'Oye', hi: 'ओए', raw: 'Oye', script: 'en', start: 0.12, end: 0.66 },
+    { id: 'preview-2', en: 'Jaanu...', hi: 'जानूँ...', raw: 'Jaanu', script: 'hi', is_alaap: true, start: 0.74, end: 1.9 },
   ],
 };
 
@@ -1126,11 +1123,19 @@ function TemplatePreviewCard({ template, active, tick }) {
           : 'border-white/10 group-hover:border-white/25'
       }`}
       style={{
-        backgroundColor: '#080910',
-        backgroundImage: `radial-gradient(ellipse at 50% 43%, ${template.accentColor || '#fbbf24'}38 0%, transparent 48%), radial-gradient(ellipse at 50% 115%, rgba(11,12,23,0.1) 0%, #080910 75%), linear-gradient(145deg, #1a1723, #090a12 62%, #17111c)`,
+        background: template.previewBackground || `radial-gradient(ellipse at 50% 43%, ${template.accentColor || '#fbbf24'}38 0%, transparent 48%), radial-gradient(ellipse at 50% 115%, rgba(11,12,23,0.1) 0%, #080910 75%), linear-gradient(145deg, #1a1723, #090a12 62%, #17111c)`,
       }}
     >
       <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-white/[0.04] pointer-events-none" />
+      {template.previewFrame && (
+        <div
+          className="absolute inset-2 rounded-xl border pointer-events-none"
+          style={{
+            background: template.previewFrameBackground || 'rgba(5,6,12,0.94)',
+            borderColor: template.previewFrameColor || 'rgba(255,255,255,0.12)',
+          }}
+        />
+      )}
       <div className="absolute inset-x-4 top-3 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent pointer-events-none" />
       <StageOverlays
         hudOverlay={template.hudOverlay || 'none'}
@@ -1145,7 +1150,7 @@ function TemplatePreviewCard({ template, active, tick }) {
             activeLine={TEMPLATE_PREVIEW_LINE}
             activeLineIndex={0}
             lines={[TEMPLATE_PREVIEW_LINE]}
-            effectiveTime={0.39 + tick * 0.62}
+            effectiveTime={1.01 + (tick % 2) * 0.62}
             template={{ ...template, italic: template.italic ?? false }}
             scriptMode={scriptMode}
             bilingualStackMode="inline"
