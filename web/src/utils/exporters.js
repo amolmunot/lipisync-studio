@@ -4,21 +4,14 @@ export function getWordDisplayText(word, scriptMode = 'mix', wIdx = 0, lIdx = 0)
   const en = word.en || word.raw || word.hi || '';
   const hi = word.hi || word.raw || word.en || '';
   switch (scriptMode) {
-    case 'english':
-      return en;
-    case 'devanagari':
-      return hi;
-    case 'alternate_line':
-      return lIdx % 2 === 0 ? en : hi;
-    case 'alternate_word':
-      return wIdx % 2 === 0 ? en : hi;
-    case 'alaap_focus':
-      return word.is_alaap ? hi : en;
-    case 'random_mix':
-      return (wIdx + lIdx) % 2 === 0 ? hi : en;
+    case 'english': return en;
+    case 'devanagari': return hi;
+    case 'alternate_line': return lIdx % 2 === 0 ? en : hi;
+    case 'alternate_word': return wIdx % 2 === 0 ? en : hi;
+    case 'alaap_focus': return word.is_alaap ? hi : en;
+    case 'random_mix': return (wIdx + lIdx) % 2 === 0 ? hi : en;
     case 'mix':
-    default:
-      return word.script === 'hi' ? hi : en;
+    default: return word.script === 'hi' ? hi : en;
   }
 }
 
@@ -29,10 +22,6 @@ function fmtSrtTime(sec) {
   const r = Math.floor(s % 60);
   const ms = Math.round((s - Math.floor(s)) * 1000);
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
-}
-
-function fmtVttTime(sec) {
-  return fmtSrtTime(sec).replace(',', '.');
 }
 
 export function exportSRT(lines, scriptMode = 'mix') {
@@ -48,24 +37,33 @@ export function exportVTT(lines, scriptMode = 'mix') {
   const body = lines
     .map((line, i) => {
       const text = line.words.map((w, wi) => getWordDisplayText(w, scriptMode, wi, i)).join(' ');
-      return `${fmtVttTime(line.start)} --> ${fmtVttTime(line.display_end || line.end)}\n${text}`;
+      return `${fmtSrtTime(line.start).replace(',', '.')} --> ${fmtSrtTime(line.display_end || line.end).replace(',', '.')}\n${text}`;
     })
     .join('\n\n');
   return `WEBVTT\n\n${body}`;
 }
 
 export function exportProjectJSON(payload) {
-  return JSON.stringify({ version: '6.1.0', ...payload }, null, 2);
+  return JSON.stringify({ version: '6.2.0', ...payload }, null, 2);
 }
 
-export function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') {
-  const blob = new Blob([content], { type: mime });
+export function downloadBlob(filename, blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  document.body.appendChild(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') {
+  if (content instanceof Blob) {
+    downloadBlob(filename, content);
+    return;
+  }
+  downloadBlob(filename, new Blob([content], { type: mime }));
 }
 
 export async function exportWebMVideo({
@@ -92,7 +90,6 @@ export async function exportWebMVideo({
   const recorder = new MediaRecorder(stream, { mimeType });
   const chunks = [];
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-
   const done = new Promise((resolve) => {
     recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
   });
@@ -142,11 +139,8 @@ export async function exportWebMVideo({
       }
 
       onProgress?.(Math.min(99, Math.round((t / totalSec) * 100)));
-      if (t >= totalSec || (mediaEl && mediaEl.ended)) {
-        resolve();
-      } else {
-        requestAnimationFrame(tick);
-      }
+      if (t >= totalSec || (mediaEl && mediaEl.ended)) resolve();
+      else requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   });
@@ -155,5 +149,5 @@ export async function exportWebMVideo({
   if (mediaEl) mediaEl.pause();
   const blob = await done;
   onProgress?.(100);
-  downloadTextFile('lipisync-reel.webm', blob, mimeType);
+  downloadBlob('lipisync-reel.webm', blob);
 }

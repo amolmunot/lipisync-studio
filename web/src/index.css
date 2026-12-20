@@ -7,55 +7,100 @@
   --alaap-dur: 1.8s;
 }
 
+/* Mobile-friendly touch & viewport polish */
+html, body {
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.touch-stage {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #0a0a12; }
+::-webkit-scrollbar-thumb { background: #27273a; border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: #a21caf; }
+
+/* Word Entry Transitions */
 @keyframes lsRise {
-  from { opacity: 0; transform: translateY(10px) scale(0.96); }
+  from { opacity: 0; transform: translateY(12px) scale(0.95); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes lsPop {
-  0% { opacity: 0; transform: scale(0.65); }
-  70% { opacity: 1; transform: scale(1.08); }
+  0% { opacity: 0; transform: scale(0.55); }
+  70% { opacity: 1; transform: scale(1.1); }
   100% { opacity: 1; transform: scale(1); }
 }
 @keyframes lsSlideLeft {
-  from { opacity: 0; transform: translateX(14px); }
+  from { opacity: 0; transform: translateX(18px); }
   to { opacity: 1; transform: translateX(0); }
 }
 @keyframes lsFade {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+@keyframes lsBlurIn {
+  from { opacity: 0; filter: blur(8px); transform: scale(1.08); }
+  to { opacity: 1; filter: blur(0); transform: scale(1); }
+}
+@keyframes lsFlipUp {
+  from { opacity: 0; transform: perspective(400px) rotateX(45deg) translateY(8px); }
+  to { opacity: 1; transform: perspective(400px) rotateX(0deg) translateY(0); }
+}
 
 .ls-tr-smooth_rise { animation: lsRise var(--ls-dur) cubic-bezier(0.22, 1, 0.36, 1) both; }
 .ls-tr-pop_bounce { animation: lsPop var(--ls-dur) cubic-bezier(0.34, 1.56, 0.64, 1) both; }
 .ls-tr-slide_left { animation: lsSlideLeft var(--ls-dur) ease-out both; }
 .ls-tr-fade { animation: lsFade var(--ls-dur) ease-out both; }
+.ls-tr-blur_in { animation: lsBlurIn var(--ls-dur) ease-out both; }
+.ls-tr-flip_up { animation: lsFlipUp var(--ls-dur) cubic-bezier(0.22, 1, 0.36, 1) both; }
 
+/* Continuous Motion Effects */
 @keyframes lsFloat {
   0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-4px); }
+  50% { transform: translateY(-5px); }
 }
 @keyframes lsPulse {
   0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.05); }
+  50% { transform: scale(1.06); }
 }
 @keyframes lsDrift {
   0%, 100% { transform: translateX(0px); }
-  50% { transform: translateX(3px); }
+  50% { transform: translateX(4px); }
+}
+@keyframes lsWave {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  25% { transform: translateY(-3px) rotate(-1.2deg); }
+  75% { transform: translateY(2px) rotate(1.2deg); }
 }
 
 .ls-mo-float { animation: lsFloat 2.8s ease-in-out infinite; }
 .ls-mo-pulse { animation: lsPulse 2.2s ease-in-out infinite; }
 .ls-mo-drift { animation: lsDrift 3.2s ease-in-out infinite; }
+.ls-mo-wave { animation: lsWave 3s ease-in-out infinite; }
 
+/* Alaap Hold Visual Effects */
 @keyframes lsAlaapBloom {
   0%, 100% { text-shadow: 0 0 12px rgba(251, 191, 36, 0.55), 0 2px 14px rgba(0, 0, 0, 0.9); transform: scale(1); }
-  50% { text-shadow: 0 0 26px rgba(245, 158, 11, 0.95), 0 0 42px rgba(217, 70, 239, 0.45); transform: scale(1.07); }
+  50% { text-shadow: 0 0 28px rgba(245, 158, 11, 0.95), 0 0 46px rgba(217, 70, 239, 0.5); transform: scale(1.08); }
 }
 @keyframes lsAlaapShimmer {
   0%, 100% { filter: brightness(1); }
-  50% { filter: brightness(1.32) drop-shadow(0 0 10px rgba(253, 224, 71, 0.7)); }
+  50% { filter: brightness(1.38) drop-shadow(0 0 12px rgba(253, 224, 71, 0.8)); }
+}
+@keyframes lsAlaapNeon {
+  0%, 100% { text-shadow: 0 0 8px #f472b6, 0 0 20px #a855f7; }
+  50% { text-shadow: 0 0 18px #f472b6, 0 0 38px #c084fc, 0 0 54px #fbbf24; }
+}
+@keyframes lsAlaapBreathe {
+  0%, 100% { letter-spacing: 0em; opacity: 0.94; }
+  50% { letter-spacing: 0.06em; opacity: 1; }
 }
 
 .ls-alaap-ethereal_bloom { animation: lsAlaapBloom var(--alaap-dur) ease-in-out infinite; }
 .ls-alaap-golden_shimmer { animation: lsAlaapShimmer var(--alaap-dur) ease-in-out infinite; }
-.ls-alaap-neon_pulse { animation: lsAlaapBloom calc(var(--alaap-dur) * 0.75) ease-in-out infinite; }
+.ls-alaap-neon_pulse { animation: lsAlaapNeon calc(var(--alaap-dur) * 0.75) ease-in-out infinite; }
+.ls-alaap-silk_breathe { animation: lsAlaapBreathe var(--alaap-dur) ease-in-out infinite; }

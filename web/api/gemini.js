@@ -4,7 +4,7 @@ export default async function handler(req, res) {
   if (!apiKey) return res.status(401).json({ error: 'Missing GEMINI_API_KEY' });
 
   try {
-    const { model = 'gemini-3.6-flash', payload } = req.body || {};
+    const { model = 'gemini-2.5-flash', payload } = req.body || {};
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const upstream = await fetch(url, {
       method: 'POST',
