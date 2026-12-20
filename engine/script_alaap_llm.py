@@ -13,6 +13,7 @@ Core guarantees enforced BOTH in the LLM prompt AND programmatically in Python:
 
 import json
 import logging
+import math
 import re
 from typing import Any, Dict, List, Optional
 
@@ -52,8 +53,14 @@ def _extract_json_payload(raw_text: str) -> Any:
     return json.loads(text)
 
 
-def _call_gemini_json(prompt: str, api_key: Optional[str] = None) -> Any:
-    key = api_key or CONFIG.gemini_api_key
+def _call_gemini_json(
+    prompt: str,
+    api_key: Optional[str] = None,
+    model: Optional[str] = None,
+) -> Any:
+    # None means use the server configuration; an explicit empty string means
+    # the caller wants deterministic, offline behavior (for example in tests).
+    key = CONFIG.gemini_api_key if api_key is None else api_key
     if not key:
         raise ValueError("GEMINI_API_KEY is not configured.")
 
@@ -62,7 +69,7 @@ def _call_gemini_json(prompt: str, api_key: Optional[str] = None) -> Any:
 
     client = genai.Client(api_key=key)
     response = client.models.generate_content(
-        model=CONFIG.gemini_model,
+        model=(model or CONFIG.gemini_model).strip(),
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -76,6 +83,7 @@ def enrich_lines_with_scripts_and_alaap(
     lines: List[Dict[str, Any]],
     detected_language: str = "hi",
     api_key: Optional[str] = None,
+    gemini_model: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Add `en` (Hinglish/Latin), `hi` (Devanagari), `mixScript`, `scale`, and
     STRICT alaap-only vowel stretch + '...' while hard-locking timestamps & word count."""
@@ -133,7 +141,7 @@ INPUT:
 
     llm_map: Dict[int, Dict[int, Dict[str, Any]]] = {}
     try:
-        parsed = _call_gemini_json(prompt, api_key=api_key)
+        parsed = _call_gemini_json(prompt, api_key=api_key, model=gemini_model)
         if isinstance(parsed, list):
             for item in parsed:
                 l_idx = int(item.get("l", -1))
@@ -157,7 +165,12 @@ INPUT:
             en_text = str(ai_w.get("en") or orig_text).strip()
             hi_text = str(ai_w.get("hi") or orig_text).strip()
             mix_script = "hi" if ai_w.get("mix") == "hi" else "en"
-            scale = float(ai_w.get("scale") or (1.32 if is_alaap else 1.0))
+            try:
+                scale = float(ai_w.get("scale") or (1.32 if is_alaap else 1.0))
+            except (TypeError, ValueError):
+                scale = 1.32 if is_alaap else 1.0
+            if not math.isfinite(scale):
+                scale = 1.32 if is_alaap else 1.0
             scale = round(max(0.75, min(1.75, scale)), 2)
 
             if is_alaap:
@@ -211,24 +224,63 @@ def generate_vibe_blueprint(
     vibe_description: str,
     sample_lyrics: str,
     api_key: Optional[str] = None,
+    gemini_model: Optional[str] = None,
 ) -> Dict[str, Any]:
     """AI Vibe & Font Director: suggests paired Latin + Devanagari fonts, colors,
     reveal mode, motion effect, and alaap visual effect for the reel's mood."""
+    options = {
+        "fontPairId": [
+            "editorial_romance", "modern_reel", "royal_cinema", "street_hype",
+            "soft_lofi", "handwritten_diary",
+        ],
+        "revealMode": [
+            "buildup_highlight", "word_buildup", "word_pop", "karaoke_line",
+            "kinetic_slam", "blur_focus", "split_curtain", "typewriter_cursor",
+            "stagger_cards", "venetian_flash", "dual_script_echo",
+        ],
+        "wordTransition": [
+            "smooth_rise", "snap_pop", "whip_tilt", "magnetic_kerning",
+            "elastic_pop", "blur_focus", "ink_dissolve", "glitch_snap",
+            "split_curtain", "glow_rise",
+        ],
+        "motionEffect": ["none", "float_drift", "pulse_glow", "neon_flicker", "beat_breathe"],
+        "sizingStyle": [
+            "uniform", "en_small_hi_big", "en_big_hi_small", "top_big_bottom_small",
+            "last_word_bigger", "crescendo", "hero_emphasizer", "random_editorial",
+        ],
+        "alaapVisualEffect": [
+            "ethereal_bloom", "gold_shimmer", "chroma_kick", "halo_expand",
+            "silk_fade", "neon_pulse", "off",
+        ],
+    }
     prompt = f"""You are an Instagram Reels & Bollywood Lyric Typography Director.
 Video Vibe / Description: {vibe_description}
 Sample Lyrics: {sample_lyrics}
 
-Pick the BEST matching aesthetic from the curated options below and return JSON only:
-- fontPairId: one of ["editorial_romance", "modern_pop", "handwritten_diary", "bollywood_cinema", "street_hype", "minimal_indie", "royal_shayari", "retro_lofi"]
-- revealMode: one of ["buildup_highlight", "word_pop", "word_buildup", "karaoke_line", "spotlight_slide", "stacked_roll", "typewriter", "dual_script_echo"]
-- wordTransition: one of ["silk_fade", "smooth_rise", "blur_dissolve", "elastic_pop", "mask_wipe_up", "glide_right", "flip_3d"]
-- motionEffect: one of ["none", "wobble", "lofi_float", "kinetic_pop", "neon_pulse", "heartbeat", "cinematic_drift"]
-- sizingStyle: one of ["en_small_hi_big", "hero_emphasizer", "top_big_bottom_small", "last_word_bigger", "random_editorial", "crescendo"]
-- alaapVisualEffect: one of ["ethereal_bloom", "letter_stretch", "golden_shimmer", "aura_pulse"]
+Pick the best matching aesthetic. Use only these exact IDs:
+{json.dumps(options)}
 - primaryColor: hex color (high contrast on dark video)
 - accentColor: hex color (for active word & Devanagari hero accents)
 - moodTag: short 2-3 word label
 
-Return JSON object only.
+Return one JSON object only.
 """
-    return _call_gemini_json(prompt, api_key=api_key)
+    result = _call_gemini_json(prompt, api_key=api_key, model=gemini_model)
+    if not isinstance(result, dict):
+        return {}
+
+    safe_result: Dict[str, Any] = {}
+    for field, allowed in options.items():
+        value = result.get(field)
+        if value in allowed:
+            safe_result[field] = value
+
+    for field in ("primaryColor", "accentColor"):
+        value = result.get(field)
+        if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            safe_result[field] = value
+
+    mood_tag = result.get("moodTag")
+    if isinstance(mood_tag, str):
+        safe_result["moodTag"] = mood_tag.strip()[:48]
+    return safe_result

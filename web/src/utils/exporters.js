@@ -1,4 +1,20 @@
+import {
+  paintStageOverlayOnCanvas,
+  paintStyledCaptionBoxOnCanvas,
+  paintVenetianFlashOnCanvas,
+} from './canvasStylePainter';
+
 const DEVA_RX = /[\u0900-\u097F]/;
+
+function loadImageForCanvas(src) {
+  if (!src) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = src;
+  });
+}
 
 export function getWordDisplayText(word, scriptMode = 'mix', wIdx = 0, lIdx = 0) {
   const en = word.en || word.raw || word.hi || '';
@@ -16,11 +32,11 @@ export function getWordDisplayText(word, scriptMode = 'mix', wIdx = 0, lIdx = 0)
 }
 
 function fmtSrtTime(sec) {
-  const s = Math.max(0, Number(sec) || 0);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = Math.floor(s % 60);
-  const ms = Math.round((s - Math.floor(s)) * 1000);
+  const totalMs = Math.round(Math.max(0, Number(sec) || 0) * 1000);
+  const h = Math.floor(totalMs / 3_600_000);
+  const m = Math.floor((totalMs % 3_600_000) / 60_000);
+  const r = Math.floor((totalMs % 60_000) / 1000);
+  const ms = totalMs % 1000;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
 }
 
@@ -69,8 +85,26 @@ export function downloadTextFile(filename, content, mime = 'text/plain;charset=u
 export async function exportWebMVideo({
   mediaEl, mediaIsVideo, duration, lines, scriptMode, revealMode,
   alaapVisualEffect, latinFont, devanagariFont, primaryColor, accentColor,
-  boxY, syncOffset, onProgress,
+  boxY, syncOffset, textCase = 'normal', template, depthMaskUrl, onProgress,
 }) {
+  // Start playback while the export button's user activation is still active.
+  // Loading a depth mask below may yield to another task and cause browsers to
+  // reject a later play() call for audio/video elements.
+  let playbackError = null;
+  let playbackReady = Promise.resolve();
+  if (mediaEl) {
+    try {
+      mediaEl.currentTime = 0;
+    } catch {}
+    playbackReady = Promise.resolve(mediaEl.play()).catch((err) => {
+      playbackError = err;
+    });
+  }
+
+  const depthMaskImage = template?.depthBehind ? await loadImageForCanvas(depthMaskUrl) : null;
+  await playbackReady;
+  if (playbackError) throw new Error(`Media playback could not start for export: ${playbackError.message}`);
+
   const canvas = document.createElement('canvas');
   canvas.width = 720;
   canvas.height = 1280;
@@ -87,67 +121,123 @@ export async function exportWebMVideo({
   const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
     ? 'video/webm;codecs=vp9'
     : 'video/webm';
-  const recorder = new MediaRecorder(stream, { mimeType });
+  let recorder;
+  try {
+    recorder = new MediaRecorder(stream, { mimeType });
+  } catch (err) {
+    stream.getTracks().forEach((track) => track.stop());
+    mediaEl?.pause();
+    throw err;
+  }
   const chunks = [];
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   const done = new Promise((resolve) => {
     recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
   });
 
-  recorder.start();
   const totalSec = Math.min(duration || 10, 60);
   const startWall = performance.now();
+  let lastLineIdx = -1;
+  let flashUntil = 0;
+  let rafId = null;
+  let recordingStarted = false;
 
-  if (mediaEl) {
-    mediaEl.currentTime = 0;
-    mediaEl.play().catch(() => {});
+  try {
+    recorder.start();
+    recordingStarted = true;
+    if (mediaEl) mediaEl.currentTime = 0;
+
+    await new Promise((resolve, reject) => {
+      const tick = () => {
+        try {
+          const elapsed = (performance.now() - startWall) / 1000;
+          const mediaTime = mediaEl?.currentTime || 0;
+          const t = mediaEl && !mediaEl.paused ? mediaTime : elapsed;
+          const eff = t + (syncOffset || 0);
+
+          const grad = ctx.createLinearGradient(0, 0, 0, 1280);
+          grad.addColorStop(0, '#1e1033');
+          grad.addColorStop(0.5, '#121120');
+          grad.addColorStop(1, '#08080e');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, 720, 1280);
+
+          if (mediaEl && mediaIsVideo && mediaEl.readyState >= 2) {
+            ctx.drawImage(mediaEl, 0, 0, 720, 1280);
+          }
+
+          paintStageOverlayOnCanvas(ctx, 720, 1280, template?.hudOverlay, t);
+
+          const lineIdx = lines.findIndex((l) => eff >= l.start && eff <= (l.display_end || l.end));
+          if (
+            lineIdx >= 0 &&
+            lineIdx !== lastLineIdx &&
+            (template?.cutTransition === 'venetian' || revealMode === 'venetian_flash')
+          ) {
+            flashUntil = performance.now() + 220;
+          }
+          lastLineIdx = lineIdx;
+          const line = lineIdx >= 0 ? lines[lineIdx] : null;
+          if (line) {
+            const yPos = (boxY / 100) * 1280;
+            const tokens = line.words
+              .map((word, index) => ({ word, index }))
+              .filter(({ word: w }) => {
+                if (revealMode === 'word_pop' || revealMode === 'kinetic_slam') {
+                  return eff >= w.start && eff <= w.end;
+                }
+                if (['word_buildup', 'buildup_highlight', 'typewriter_cursor', 'venetian_flash', 'blur_focus', 'split_curtain'].includes(revealMode)) {
+                  return eff >= w.start;
+                }
+                return true;
+              })
+              .map(({ word: w, index: wi }) => {
+                let text = getWordDisplayText(w, scriptMode, wi, lineIdx);
+                if (textCase === 'upper') text = text.toUpperCase();
+                if (textCase === 'lower') text = text.toLowerCase();
+                const echoText = revealMode === 'dual_script_echo'
+                  ? (DEVA_RX.test(text) ? (w.en || w.raw || '') : (w.hi || w.raw || ''))
+                  : '';
+                return { text, echoText };
+              });
+            const text = tokens.map((token) => token.text).join(' ');
+            const isDeva = DEVA_RX.test(text);
+            paintStyledCaptionBoxOnCanvas(ctx, {
+              W: 720,
+              H: 1280,
+              cx: 360,
+              cy: yPos,
+              tokens,
+              template,
+              latinFont,
+              devanagariFont,
+              primaryColor,
+              accentColor: line.has_alaap && alaapVisualEffect !== 'off' ? accentColor : primaryColor || accentColor,
+              isDeva,
+            });
+          }
+
+          if (depthMaskImage) ctx.drawImage(depthMaskImage, 0, 0, 720, 1280);
+          if (performance.now() < flashUntil) paintVenetianFlashOnCanvas(ctx, 720, 1280);
+
+          onProgress?.(Math.min(99, Math.round((t / totalSec) * 100)));
+          if (t >= totalSec || (mediaEl && mediaEl.ended) || elapsed >= totalSec + 3) resolve();
+          else rafId = requestAnimationFrame(tick);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      rafId = requestAnimationFrame(tick);
+    });
+
+    recorder.stop();
+    const blob = await done;
+    onProgress?.(100);
+    downloadBlob('lipisync-reel.webm', blob);
+  } finally {
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    if (recordingStarted && recorder.state !== 'inactive') recorder.stop();
+    stream.getTracks().forEach((track) => track.stop());
+    mediaEl?.pause();
   }
-
-  await new Promise((resolve) => {
-    const tick = () => {
-      const elapsed = (performance.now() - startWall) / 1000;
-      const t = mediaEl ? mediaEl.currentTime : elapsed;
-      const eff = t + (syncOffset || 0);
-
-      const grad = ctx.createLinearGradient(0, 0, 0, 1280);
-      grad.addColorStop(0, '#1e1033');
-      grad.addColorStop(0.5, '#121120');
-      grad.addColorStop(1, '#08080e');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 720, 1280);
-
-      if (mediaEl && mediaIsVideo && mediaEl.readyState >= 2) {
-        ctx.drawImage(mediaEl, 0, 0, 720, 1280);
-      }
-
-      const lineIdx = lines.findIndex((l) => eff >= l.start && eff <= (l.display_end || l.end));
-      const line = lineIdx >= 0 ? lines[lineIdx] : null;
-      if (line) {
-        const yPos = (boxY / 100) * 1280;
-        const text = line.words
-          .filter((w) => revealMode === 'word_pop' ? (eff >= w.start && eff <= w.end) : true)
-          .map((w, wi) => getWordDisplayText(w, scriptMode, wi, lineIdx))
-          .join(' ');
-        const isDeva = DEVA_RX.test(text);
-        ctx.font = `700 44px "${isDeva ? devanagariFont : latinFont}", sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.shadowColor = line.has_alaap && alaapVisualEffect !== 'off' ? accentColor : 'rgba(0,0,0,0.9)';
-        ctx.shadowBlur = line.has_alaap ? 28 : 16;
-        ctx.fillStyle = line.has_alaap ? accentColor : primaryColor;
-        ctx.fillText(text, 360, yPos);
-        ctx.shadowBlur = 0;
-      }
-
-      onProgress?.(Math.min(99, Math.round((t / totalSec) * 100)));
-      if (t >= totalSec || (mediaEl && mediaEl.ended)) resolve();
-      else requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-
-  recorder.stop();
-  if (mediaEl) mediaEl.pause();
-  const blob = await done;
-  onProgress?.(100);
-  downloadBlob('lipisync-reel.webm', blob);
 }

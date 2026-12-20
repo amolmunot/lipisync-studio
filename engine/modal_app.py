@@ -34,7 +34,11 @@ image = (
         "audio-separator[gpu]>=0.28.0",
         "google-genai>=1.0.0",
     )
-    .add_local_dir(".", remote_path="/root/lipisync")
+    .add_local_dir(
+        ".",
+        remote_path="/root/lipisync",
+        ignore=[".env", ".env.*", ".venv/", "venv/", "models/", "models_cache/", "tmp/", "__pycache__/"],
+    )
 )
 
 

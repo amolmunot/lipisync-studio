@@ -1,29 +1,9 @@
-export async function checkEngineHealth(engineUrl) {
-  if (!engineUrl) throw new Error('No engine URL');
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 2500);
-  try {
-    const res = await fetch(`${engineUrl.replace(/\/$/, '')}/health`, { signal: ctrl.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
-  }
+function getEngineApiBase(engineUrl) {
+  const base = String(engineUrl || '').trim().replace(/\/+$/, '').replace(/\/api$/i, '');
+  return `${base}/api`;
 }
 
-export async function searchSongLyricsLRCLIB(query, engineUrl = '') {
-  if (engineUrl) {
-    try {
-      const r = await fetch(`${engineUrl.replace(/\/$/, '')}/lrclib/search?q=${encodeURIComponent(query)}`);
-      if (r.ok) {
-        const d = await r.json();
-        if (Array.isArray(d?.results)) return d.results;
-      }
-    } catch {}
-  }
-  const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`);
-  if (!res.ok) throw new Error(`LRCLIB HTTP ${res.status}`);
-  const rows = await res.json();
+function normalizeLrclibRows(rows, query) {
   return (Array.isArray(rows) ? rows : []).map((row, i) => ({
     id: row.id || i,
     trackName: row.trackName || row.name || query,
@@ -34,8 +14,42 @@ export async function searchSongLyricsLRCLIB(query, engineUrl = '') {
   }));
 }
 
+export async function checkEngineHealth(engineUrl) {
+  if (!engineUrl) throw new Error('No engine URL');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2500);
+  try {
+    const res = await fetch(`${getEngineApiBase(engineUrl)}/health`, { signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function searchSongLyricsLRCLIB(query, engineUrl = '') {
+  if (engineUrl) {
+    try {
+      const r = await fetch(`${getEngineApiBase(engineUrl)}/lrclib/search?q=${encodeURIComponent(query)}`);
+      if (r.ok) {
+        const d = await r.json();
+        if (Array.isArray(d?.results)) return d.results;
+      }
+    } catch {}
+  }
+
+  try {
+    const proxyRes = await fetch(`/api/lrclib?q=${encodeURIComponent(query)}`);
+    if (proxyRes.ok) return normalizeLrclibRows(await proxyRes.json(), query);
+  } catch {}
+
+  const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`);
+  if (!res.ok) throw new Error(`LRCLIB HTTP ${res.status}`);
+  return normalizeLrclibRows(await res.json(), query);
+}
+
 export async function transcribeWithPrecisionEngine({
-  file, engineUrl, language, contentType, songTitle, referenceLyrics, geminiKey,
+  file, engineUrl, language, contentType, songTitle, referenceLyrics, geminiKey, geminiModel,
 }) {
   const fd = new FormData();
   fd.append('file', file);
@@ -43,10 +57,14 @@ export async function transcribeWithPrecisionEngine({
   fd.append('content_type', contentType || 'song');
   if (songTitle) fd.append('song_title', songTitle);
   if (referenceLyrics) fd.append('reference_lyrics', referenceLyrics);
-  if (geminiKey) fd.append('gemini_key', geminiKey);
+  const headers = {
+    ...(geminiKey ? { 'X-Gemini-Key': geminiKey } : {}),
+    ...(geminiModel ? { 'X-Gemini-Model': geminiModel } : {}),
+  };
 
-  const res = await fetch(`${engineUrl.replace(/\/$/, '')}/transcribe`, {
+  const res = await fetch(`${getEngineApiBase(engineUrl)}/transcribe`, {
     method: 'POST',
+    headers,
     body: fd,
   });
   if (!res.ok) {
@@ -63,14 +81,21 @@ export function deterministicAlaapStretch(text, isDeva = false) {
   return `${base}...`;
 }
 
-export async function generateAiVibeStyle({ vibe, sampleLyrics, engineUrl = '', geminiKey = '' }) {
+export async function generateAiVibeStyle({ vibe, sampleLyrics, engineUrl = '', geminiKey = '', geminiModel = '' }) {
   if (engineUrl) {
-    const r = await fetch(`${engineUrl.replace(/\/$/, '')}/vibe-style`, {
+    const r = await fetch(`${getEngineApiBase(engineUrl)}/vibe-style`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ vibe, sample_lyrics: sampleLyrics, gemini_key: geminiKey }),
+      headers: {
+        'Content-Type': 'application/json',
+        ...(geminiKey ? { 'X-Gemini-Key': geminiKey } : {}),
+        ...(geminiModel ? { 'X-Gemini-Model': geminiModel } : {}),
+      },
+      body: JSON.stringify({ vibe, sample_lyrics: sampleLyrics }),
     });
-    if (r.ok) return await r.json();
+    if (r.ok) {
+      const data = await r.json();
+      return data?.style || data;
+    }
   }
   throw new Error('Falling back to Gemini proxy');
 }

@@ -45,18 +45,19 @@ Open `http://localhost:5173`, upload any song or video, and start creating!
 
 ---
 
-## Public Open-Source Hosting (Zero / Near-Zero Cost)
+## Public Hosting
 
 ### Frontend (`/web`) → Vercel (Free)
 1. Push this repo to GitHub.
 2. Import the repo in **Vercel**, set **Root Directory** to `web`.
 3. Add environment variables in Vercel Dashboard:
-   - `GEMINI_API_KEY` (used securely by `/api/transliterate.js`, never exposed to browsers)
+   - `GEMINI_API_KEY` (used by `/api/gemini.js` and never embedded in the built frontend)
+   - `GROQ_API_KEY` (used by `/api/transcribe.js` for the Whisper proxy)
    - `VITE_ENGINE_URL` (the public URL of your deployed `/engine` below)
 4. Click **Deploy** — you immediately get a shareable public URL (`https://your-lipisync.vercel.app`).
 
 ### Backend Audio Engine (`/engine`) — Pick One:
-1. **Modal.com Serverless GPU (Recommended — $0 idle, ~$0.005/Reel, $30/mo free credits):**
+1. **Modal.com Serverless GPU:**
    ```bash
    pip install modal
    modal setup
@@ -64,8 +65,8 @@ Open `http://localhost:5173`, upload any song or video, and start creating!
    cd engine && modal deploy modal_app.py
    ```
    Copy the printed Modal endpoint URL into `VITE_ENGINE_URL` on Vercel.
-2. **Hugging Face Spaces (Free Community ZeroGPU):**
-   Upload `engine/` along with `engine/huggingface_space/app.py` and `README.md` to a new Gradio/Docker Space on Hugging Face.
+2. **Hugging Face Spaces:**
+   Upload the contents of `engine/` to a Docker Space. The included `Dockerfile` and `huggingface_space/README.md` provide the app entrypoint.
 3. **1-Click Free Google Colab GPU:**
    Open `engine/notebooks/LipiSync_Colab_Server.ipynb` in Google Colab (T4 GPU), run all cells, and paste the generated public Cloudflare Tunnel URL directly into LipiSync Studio's **Engine Settings**.
 
@@ -97,7 +98,7 @@ Open `http://localhost:5173`, upload any song or video, and start creating!
         │  • Hard-locks all other lyrics & exact timestamps in Python
         ▼
 [LipiSync Web Studio (/web)]
-        │  • 12 IG / IG Edits / Filmora / Premiere / CapCut Templates
+        │  • 32 categorized creator, comic, luxe, cyber, retro, and desi templates
         │  • Live 60fps mini-previews, zero-jump resizable drag box
         │  • Automatic Alaap Visual Bloom / Letter-Stretch / Shimmer
         │  • Export: 9:16 .WebM Video, .SRT, .VTT, .JSON

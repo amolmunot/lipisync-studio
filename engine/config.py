@@ -46,17 +46,17 @@ class EngineConfig:
     ).strip()
     model_cache_dir: str = os.getenv(
         "LIPISYNC_MODEL_CACHE_DIR",
-        os.getenv("LIPISYNC_MODEL_CACHE", r"D:\Lipisync\lipisync_cache\tmp\lipisync_models"),
+        os.getenv("LIPISYNC_MODEL_CACHE", str(_ENGINE_DIR / "models_cache")),
     ).strip()
     work_dir: str = os.getenv(
         "LIPISYNC_WORK_DIR",
-        r"D:\Lipisync\lipisync_cache\tmp\lipisync_work",
+        str(_ENGINE_DIR / "tmp"),
     ).strip()
 
     # Stage 2: stable-ts + Faster-Whisper
     whisper_model: str = os.getenv(
         "LIPISYNC_WHISPER_MODEL",
-        r"D:\Lipisync\Whisper_Model",
+        "large-v3",
     ).strip()
     device: str = _detect_device()
     compute_type: str = os.getenv("LIPISYNC_COMPUTE_TYPE", "int8").strip()

@@ -23,6 +23,7 @@ web/dist/
 *.pth
 *.bin
 engine/models/
+engine/models_cache/
 engine/tmp/
 
 # OS & logs

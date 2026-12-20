@@ -1,13 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  MEGA_TEMPLATES,
+  MEGA_TEMPLATE_CATEGORIES,
+  MEGA_COLOR_PALETTES,
+  MEGA_REVEAL_MODES,
+  MEGA_WORD_TRANSITIONS,
+  MEGA_ALAAP_EFFECTS,
+  MEGA_MOTION_EFFECTS,
+  MEGA_SIZING_STYLES,
+  loadMegaFonts,
+} from './data/megaTemplates';
+import { StageOverlays } from './components/StageOverlays';
+import { CaptionRenderer } from './components/CaptionRenderer';
+import {
   Sparkles, Upload, Play, Pause, Download, Wand2,
   AlignLeft, AlignCenter, AlignRight, AlignJustify, ShieldCheck, Search, Edit3, X,
   Cpu, Flame, Trash2, Save, Replace, Film, FileJson, FileText, Copy, Check,
   Music, Mic, AlertTriangle, RefreshCw, FolderOpen
 } from 'lucide-react';
 import {
-  LATIN_FONTS, DEVANAGARI_FONTS, FONT_PAIRS, TEMPLATES, REVEAL_MODES, WORD_TRANSITIONS,
-  MOTION_EFFECTS, SIZING_STYLES, ALAAP_VISUAL_EFFECTS, SCRIPT_MODES, loadGoogleFont
+  LATIN_FONTS, DEVANAGARI_FONTS, FONT_PAIRS, SCRIPT_MODES, loadGoogleFont
 } from './data/templates';
 import { DEMO_OKE_JAANU } from './data/demos';
 import {
@@ -23,6 +35,8 @@ const GROQ_KEY_STORAGE = 'lipisync_groq_api_key';
 const GEMINI_KEY_STORAGE = 'lipisync_gemini_api_key';
 const GEMINI_MODEL_STORAGE = 'lipisync_gemini_model';
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const createPlaceholderWaveform = () =>
+  Array.from({ length: 100 }, (_, i) => Number((0.25 + 0.6 * Math.abs(Math.sin(i * 0.28))).toFixed(2)));
 
 // ============================================================================
 // UTILITY HELPERS: SCRIPT, LRC, ROMAN FALLBACK, AUDIO, CHUNKING & PROXIES
@@ -672,7 +686,8 @@ async function callGeminiProxy(payload, geminiKey, model = DEFAULT_GEMINI_MODEL)
     resp = null;
   }
 
-  if (resp && resp.ok) {
+  const proxyIsJson = resp?.headers.get('content-type')?.toLowerCase().includes('application/json');
+  if (resp && resp.ok && proxyIsJson) {
     const data = await resp.json();
     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!text) throw new Error('Empty Gemini response from /api/gemini');
@@ -680,7 +695,7 @@ async function callGeminiProxy(payload, geminiKey, model = DEFAULT_GEMINI_MODEL)
   }
 
   // Local Vite / missing-proxy fallback when user enters a Gemini key directly
-  if ((!resp || resp.status === 404) && geminiKey?.trim()) {
+  if ((!resp || resp.status === 404 || !proxyIsJson) && geminiKey?.trim()) {
     const direct = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosenModel)}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
       {
@@ -699,7 +714,7 @@ async function callGeminiProxy(payload, geminiKey, model = DEFAULT_GEMINI_MODEL)
     return text;
   }
 
-  if (!resp || resp.status === 404) {
+  if (!resp || resp.status === 404 || !proxyIsJson) {
     throw new Error('Gemini proxy (/api/gemini) not found — add GEMINI_API_KEY in Vercel or enter it in Engine Settings.');
   }
   const errBody = await resp.json().catch(() => ({}));
@@ -858,11 +873,11 @@ async function generateVibeViaGeminiProxy(vibePrompt, sampleLyrics, geminiKey, g
 Return ONLY valid JSON with these exact keys and allowed IDs:
 - "moodTag": short 2-4 word label
 - "fontPairId": one of [${pick(FONT_PAIRS)}]
-- "revealMode": one of [${pick(REVEAL_MODES)}]
-- "wordTransition": one of [${pick(WORD_TRANSITIONS)}]
-- "motionEffect": one of [${pick(MOTION_EFFECTS)}]
-- "sizingStyle": one of [${pick(SIZING_STYLES)}]
-- "alaapVisualEffect": one of [${pick(ALAAP_VISUAL_EFFECTS)}]
+  - "revealMode": one of [${pick(MEGA_REVEAL_MODES)}]
+  - "wordTransition": one of [${pick(MEGA_WORD_TRANSITIONS)}]
+  - "motionEffect": one of [${pick(MEGA_MOTION_EFFECTS)}]
+  - "sizingStyle": one of [${pick(MEGA_SIZING_STYLES)}]
+  - "alaapVisualEffect": one of [${pick(MEGA_ALAAP_EFFECTS)}]
 - "primaryColor": hex color string
 - "accentColor": hex color string`;
 
@@ -881,11 +896,11 @@ Return ONLY valid JSON with these exact keys and allowed IDs:
   return {
     moodTag: style.moodTag,
     fontPairId: valid(FONT_PAIRS, style.fontPairId) ? style.fontPairId : undefined,
-    revealMode: valid(REVEAL_MODES, style.revealMode) ? style.revealMode : undefined,
-    wordTransition: valid(WORD_TRANSITIONS, style.wordTransition) ? style.wordTransition : undefined,
-    motionEffect: valid(MOTION_EFFECTS, style.motionEffect) ? style.motionEffect : undefined,
-    sizingStyle: valid(SIZING_STYLES, style.sizingStyle) ? style.sizingStyle : undefined,
-    alaapVisualEffect: valid(ALAAP_VISUAL_EFFECTS, style.alaapVisualEffect) ? style.alaapVisualEffect : undefined,
+    revealMode: valid(MEGA_REVEAL_MODES, style.revealMode) ? style.revealMode : undefined,
+    wordTransition: valid(MEGA_WORD_TRANSITIONS, style.wordTransition) ? style.wordTransition : undefined,
+    motionEffect: valid(MEGA_MOTION_EFFECTS, style.motionEffect) ? style.motionEffect : undefined,
+    sizingStyle: valid(MEGA_SIZING_STYLES, style.sizingStyle) ? style.sizingStyle : undefined,
+    alaapVisualEffect: valid(MEGA_ALAAP_EFFECTS, style.alaapVisualEffect) ? style.alaapVisualEffect : undefined,
     primaryColor: /^#[0-9a-f]{6}$/i.test(style.primaryColor || '') ? style.primaryColor : undefined,
     accentColor: /^#[0-9a-f]{6}$/i.test(style.accentColor || '') ? style.accentColor : undefined,
   };
@@ -945,9 +960,10 @@ async function transcribeWithGroqHybrid({
       proxyResp = null;
     }
 
-    if (proxyResp && proxyResp.ok) {
+    const proxyIsJson = proxyResp?.headers.get('content-type')?.toLowerCase().includes('application/json');
+    if (proxyResp && proxyResp.ok && proxyIsJson) {
       data = await proxyResp.json();
-    } else if ((!proxyResp || proxyResp.status === 404) && groqKey?.trim()) {
+    } else if ((!proxyResp || proxyResp.status === 404 || !proxyIsJson) && groqKey?.trim()) {
       const fd = new FormData();
       fd.append('file', new Blob([wavBuffer], { type: 'audio/wav' }), `chunk_${i}.wav`);
       fd.append('model', groqModel);
@@ -968,7 +984,7 @@ async function transcribeWithGroqHybrid({
         throw new Error(errBody?.error?.message || `Groq HTTP ${directResp.status}`);
       }
       data = await directResp.json();
-    } else if (!proxyResp || proxyResp.status === 404) {
+    } else if (!proxyResp || proxyResp.status === 404 || !proxyIsJson) {
       throw new Error(
         'Server proxy /api/transcribe not found — deploy on Vercel with GROQ_API_KEY, or enter your Groq API key in Engine Settings.'
       );
@@ -1133,9 +1149,7 @@ function LiveMiniPreview({ type, id, active, template, tall = false }) {
 
 export default function App() {
   const [lines, setLines] = useState(DEMO_OKE_JAANU.lines);
-  const [waveform, setWaveform] = useState(() =>
-    Array.from({ length: 100 }, (_, i) => Number((0.25 + 0.6 * Math.abs(Math.sin(i * 0.28))).toFixed(2)))
-  );
+  const [waveform, setWaveform] = useState(createPlaceholderWaveform);
   const [mediaUrl, setMediaUrl] = useState(null);
   const [mediaName, setMediaName] = useState('Oke Jaanu Alaap Demo');
   const [mediaIsVideo, setMediaIsVideo] = useState(false);
@@ -1147,29 +1161,32 @@ export default function App() {
 
   // Studio Styling State (V6 Layout)
   const [activeTab, setActiveTab] = useState('templates');
-  const [templateFilter, setTemplateFilter] = useState('all'); // 'all' | 'instagram' | 'filmora' | 'capcut'
-  const [activeTemplateId, setActiveTemplateId] = useState(TEMPLATES[0]?.id || '');
-  const [scriptMode, setScriptMode] = useState('mix');
+  const [templateFilter, setTemplateFilter] = useState('all');
+  const [activeTemplateId, setActiveTemplateId] = useState(MEGA_TEMPLATES[0]?.id || '');
+  const [activeTemplateObj, setActiveTemplateObj] = useState(MEGA_TEMPLATES[0]);
+  const [hudOverlay, setHudOverlay] = useState(MEGA_TEMPLATES[0]?.hudOverlay || 'none');
+  const [flashKey, setFlashKey] = useState(0);
+  const [scriptMode, setScriptMode] = useState(MEGA_TEMPLATES[0]?.scriptMode || 'mix');
   const [bilingualStackMode, setBilingualStackMode] = useState('inline'); // 'inline' | 'en_top' | 'hi_top'
-  const [revealMode, setRevealMode] = useState('buildup_highlight');
-  const [wordTransition, setWordTransition] = useState('smooth_rise');
+  const [revealMode, setRevealMode] = useState(MEGA_TEMPLATES[0]?.revealMode || 'buildup_highlight');
+  const [wordTransition, setWordTransition] = useState(MEGA_TEMPLATES[0]?.wordTransition || 'smooth_rise');
   const [transitionSpeed, setTransitionSpeed] = useState(260);
-  const [motionEffect, setMotionEffect] = useState('none');
-  const [sizingStyle, setSizingStyle] = useState('en_small_hi_big');
-  const [alaapVisualEffect, setAlaapVisualEffect] = useState('ethereal_bloom');
+  const [motionEffect, setMotionEffect] = useState(MEGA_TEMPLATES[0]?.motionEffect || 'none');
+  const [sizingStyle, setSizingStyle] = useState(MEGA_TEMPLATES[0]?.sizingStyle || 'en_small_hi_big');
+  const [alaapVisualEffect, setAlaapVisualEffect] = useState(MEGA_TEMPLATES[0]?.alaapVisualEffect || 'ethereal_bloom');
   const [fontPairId, setFontPairId] = useState('editorial_romance');
-  const [latinFont, setLatinFont] = useState('Playfair Display');
-  const [devanagariFont, setDevanagariFont] = useState('Rozha One');
+  const [latinFont, setLatinFont] = useState(MEGA_TEMPLATES[0]?.latinFont || 'Playfair Display');
+  const [devanagariFont, setDevanagariFont] = useState(MEGA_TEMPLATES[0]?.devanagariFont || 'Rozha One');
   const [customFontInput, setCustomFontInput] = useState('');
   const [fontSearch, setFontSearch] = useState('');
 
   // Colors, Stroke, Shadow, Case, Rotation
-  const [primaryColor, setPrimaryColor] = useState('#ffffff');
-  const [accentColor, setAccentColor] = useState('#fbbf24');
+  const [primaryColor, setPrimaryColor] = useState(MEGA_TEMPLATES[0]?.primaryColor || '#ffffff');
+  const [accentColor, setAccentColor] = useState(MEGA_TEMPLATES[0]?.accentColor || '#fbbf24');
   const [pillBg, setPillBg] = useState('transparent');
   const [strokeWidth, setStrokeWidth] = useState(0);
-  const [shadowBlur, setShadowBlur] = useState(16);
-  const [textCase, setTextCase] = useState('normal');
+  const [shadowBlur, setShadowBlur] = useState(MEGA_TEMPLATES[0]?.shadowBlur ?? 16);
+  const [textCase, setTextCase] = useState(MEGA_TEMPLATES[0]?.textCase || 'normal');
   const [rotation, setRotation] = useState(0);
   const [letterSpacing, setLetterSpacing] = useState(0);
   const [textAlign, setTextAlign] = useState('center');
@@ -1177,7 +1194,14 @@ export default function App() {
 
   // Custom Saved Style Kits
   const [savedKits, setSavedKits] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('lipisync_kits') || '[]'); } catch { return []; }
+    try {
+      const stored = JSON.parse(localStorage.getItem('lipisync_kits') || '[]');
+      return Array.isArray(stored)
+        ? stored.filter((kit) => kit && typeof kit === 'object' && typeof kit.id === 'string')
+        : [];
+    } catch {
+      return [];
+    }
   });
   const [kitName, setKitName] = useState('');
 
@@ -1190,6 +1214,8 @@ export default function App() {
   const stageRef = useRef(null);
   const contentRef = useRef(null);
   const mediaRef = useRef(null);
+  const depthMaskInputRef = useRef(null);
+  const [depthMaskUrl, setDepthMaskUrl] = useState(null);
   const decodedAudioRef = useRef(null); // caches decoded mono16k for re-running Alaap detection
   const importProjectRef = useRef(null);
 
@@ -1234,6 +1260,10 @@ export default function App() {
   const [copiedFlag, setCopiedFlag] = useState(false);
 
   useEffect(() => {
+    loadMegaFonts();
+  }, []);
+
+  useEffect(() => {
     loadGoogleFont(latinFont);
     loadGoogleFont(devanagariFont);
   }, [latinFont, devanagariFont]);
@@ -1251,6 +1281,12 @@ export default function App() {
   }, [mediaUrl]);
 
   useEffect(() => {
+    return () => {
+      if (depthMaskUrl) URL.revokeObjectURL(depthMaskUrl);
+    };
+  }, [depthMaskUrl]);
+
+  useEffect(() => {
     if (!contentRef.current) return;
     const ro = new ResizeObserver(() => {
       const h = contentRef.current?.scrollHeight || 0;
@@ -1258,7 +1294,7 @@ export default function App() {
     });
     ro.observe(contentRef.current);
     return () => ro.disconnect();
-  }, [boxHeight, lines, currentTime]);
+  }, [boxHeight]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -1267,6 +1303,10 @@ export default function App() {
     const step = (now) => {
       if (mediaRef.current && mediaUrl) {
         setCurrentTime(mediaRef.current.currentTime);
+        if (mediaRef.current.ended) {
+          setIsPlaying(false);
+          return;
+        }
       } else {
         const dt = (now - last) / 1000;
         last = now;
@@ -1280,8 +1320,18 @@ export default function App() {
 
   const togglePlay = () => {
     if (mediaRef.current && mediaUrl) {
-      if (isPlaying) mediaRef.current.pause();
-      else mediaRef.current.play().catch(() => {});
+      if (isPlaying) {
+        mediaRef.current.pause();
+        setIsPlaying(false);
+      } else {
+        mediaRef.current.play()
+          .then(() => setIsPlaying(true))
+          .catch((err) => {
+            setIsPlaying(false);
+            setPipelineWarning(`Playback could not start: ${err.message}`);
+          });
+      }
+      return;
     }
     setIsPlaying((p) => !p);
   };
@@ -1298,12 +1348,22 @@ export default function App() {
     seekTo(pct * (duration || 1));
   };
 
+  const handleDepthMaskUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setDepthMaskUrl(URL.createObjectURL(file));
+    e.target.value = '';
+  };
+
   const nudgeOffset = (delta) => {
     setSyncOffset((o) => Number(Math.max(-2.5, Math.min(2.5, o + delta)).toFixed(2)));
   };
 
   const applyTemplate = (tpl) => {
     setActiveTemplateId(tpl.id);
+    setActiveTemplateObj(tpl);
+    setHudOverlay(tpl.hudOverlay || 'none');
+    if (tpl.textCase) setTextCase(tpl.textCase);
     if (tpl.scriptMode) setScriptMode(tpl.scriptMode);
     if (tpl.revealMode) setRevealMode(tpl.revealMode);
     if (tpl.wordTransition) setWordTransition(tpl.wordTransition);
@@ -1355,6 +1415,7 @@ export default function App() {
     setMediaIsVideo(false);
     setLines(DEMO_OKE_JAANU.lines);
     setDuration(DEMO_OKE_JAANU.duration);
+    setWaveform(createPlaceholderWaveform());
     setCurrentTime(0);
     setIsPlaying(false);
     setPipelineWarning(null);
@@ -1370,6 +1431,7 @@ export default function App() {
     setMediaUrl(url);
     setMediaName(file.name);
     setMediaIsVideo(file.type.startsWith('video/'));
+    setWaveform(createPlaceholderWaveform());
     setCurrentTime(0);
     setIsPlaying(false);
     setPipelineWarning(null);
@@ -1489,6 +1551,7 @@ export default function App() {
           songTitle: contentType === 'song' ? songQuery : '',
           referenceLyrics: contentType === 'song' ? stripLrcTimestamps(syncedLrc || referenceLyrics) : '',
           geminiKey,
+          geminiModel,
         });
       } else {
         data = await transcribeWithGroqHybrid({
@@ -1555,6 +1618,7 @@ export default function App() {
           sampleLyrics: sample,
           engineUrl: engineStatus === 'online' ? engineUrl : '',
           geminiKey,
+          geminiModel,
         });
       } catch (primaryErr) {
         style = await generateVibeViaGeminiProxy(vibePrompt, sample, geminiKey, geminiModel);
@@ -1623,6 +1687,18 @@ export default function App() {
     [lines, effectiveTime]
   );
   const activeLine = activeLineIndex >= 0 ? lines[activeLineIndex] : null;
+  useEffect(() => {
+    if (
+      activeLineIndex >= 0 &&
+      (activeTemplateObj?.cutTransition === 'venetian' || revealMode === 'venetian_flash')
+    ) {
+      setFlashKey((k) => k + 1);
+    }
+  }, [activeLineIndex, activeTemplateObj?.cutTransition, revealMode]);
+
+  const activePalette =
+    MEGA_COLOR_PALETTES.find((palette) => palette.id === activeTemplateObj?.paletteId)?.colors || null;
+  const activeDepthMaskUrl = depthMaskUrl || activeTemplateObj?.depthMaskUrl || null;
   const activeAlaapWord = useMemo(
     () => activeLine?.words?.find((w) => w.is_alaap && effectiveTime >= w.start && effectiveTime <= w.end) || null,
     [activeLine, effectiveTime]
@@ -1749,7 +1825,48 @@ export default function App() {
     if (!file) return;
     try {
       const json = JSON.parse(await file.text());
-      if (Array.isArray(json.lines)) setLines(json.lines);
+      if (!json || typeof json !== 'object' || !Array.isArray(json.lines)) {
+        throw new Error('Project must contain a lines array.');
+      }
+      const importedLines = json.lines.map((line, lineIndex) => {
+        if (!line || typeof line !== 'object' || !Array.isArray(line.words)) {
+          throw new Error(`Line ${lineIndex + 1} is missing a words array.`);
+        }
+        const start = Number(line.start);
+        const end = Number(line.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+          throw new Error(`Line ${lineIndex + 1} has invalid timing.`);
+        }
+        const words = line.words.map((word, wordIndex) => {
+          if (!word || typeof word !== 'object') {
+            throw new Error(`Line ${lineIndex + 1}, word ${wordIndex + 1} is invalid.`);
+          }
+          const wordStart = Number(word.start);
+          const wordEnd = Number(word.end);
+          if (!Number.isFinite(wordStart) || !Number.isFinite(wordEnd) || wordEnd < wordStart) {
+            throw new Error(`Line ${lineIndex + 1}, word ${wordIndex + 1} has invalid timing.`);
+          }
+          const raw = String(word.raw || word.en || word.hi || '');
+          return {
+            ...word,
+            id: String(word.id || `import_${lineIndex}_${wordIndex}`),
+            en: String(word.en || raw),
+            hi: String(word.hi || raw),
+            raw,
+            start: wordStart,
+            end: wordEnd,
+          };
+        });
+        return {
+          ...line,
+          id: String(line.id || `import_line_${lineIndex}`),
+          start,
+          end,
+          display_end: Number.isFinite(Number(line.display_end)) ? Number(line.display_end) : end,
+          words,
+        };
+      });
+      setLines(importedLines);
       if (json.scriptMode) setScriptMode(json.scriptMode);
       if (json.revealMode) setRevealMode(json.revealMode);
       if (json.wordTransition) setWordTransition(json.wordTransition);
@@ -1758,7 +1875,7 @@ export default function App() {
       if (json.alaapVisualEffect) setAlaapVisualEffect(json.alaapVisualEffect);
       if (json.latinFont) setLatinFont(json.latinFont);
       if (json.devanagariFont) setDevanagariFont(json.devanagariFont);
-      setStatusLog(`Imported project "${file.name}" (${json.lines?.length || 0} lines).`);
+      setStatusLog(`Imported project "${file.name}" (${importedLines.length} lines).`);
       setShowExportModal(false);
     } catch (err) {
       setPipelineWarning(`Could not import project JSON: ${err.message}`);
@@ -1783,17 +1900,24 @@ export default function App() {
         accentColor,
         boxY,
         syncOffset,
+        textCase,
+        template: activeTemplateObj,
+        depthMaskUrl: activeDepthMaskUrl,
         onProgress: setExportProgress,
       });
+    } catch (err) {
+      const message = err?.message || 'Unknown export error';
+      setPipelineWarning(`Video export failed: ${message}`);
+      setStatusLog(`Video export failed: ${message}`);
     } finally {
       setTimeout(() => setExportProgress(null), 1200);
     }
   };
 
-  const allTemplates = [...savedKits, ...TEMPLATES];
   const visibleTemplates = templateFilter === 'all'
-    ? allTemplates
-    : allTemplates.filter((t) => getTemplateCategory(t) === templateFilter);
+    ? MEGA_TEMPLATES
+    : MEGA_TEMPLATES.filter((t) => t.category === templateFilter);
+  const visibleSavedKits = templateFilter === 'all' ? savedKits : [];
 
   const filteredLatin = LATIN_FONTS.filter((f) => f.toLowerCase().includes(fontSearch.toLowerCase()));
   const filteredDeva = DEVANAGARI_FONTS.filter((f) => f.toLowerCase().includes(fontSearch.toLowerCase()));
@@ -1953,6 +2077,33 @@ export default function App() {
               </button>
             </div>
             <div className="flex items-center gap-1.5">
+              <input
+                ref={depthMaskInputRef}
+                type="file"
+                accept="image/png,image/webp"
+                className="hidden"
+                onChange={handleDepthMaskUpload}
+              />
+              <button
+                onClick={() => depthMaskInputRef.current?.click()}
+                title="Load a transparent foreground cutout mask for Behind-Head captions"
+                className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border transition ${
+                  depthMaskUrl
+                    ? 'bg-lime-500/15 border-lime-400/50 text-lime-200'
+                    : 'bg-[#151521] border-white/10 text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5 inline mr-1" />Depth Mask
+              </button>
+              {depthMaskUrl && (
+                <button
+                  onClick={() => setDepthMaskUrl(null)}
+                  title="Clear depth mask"
+                  className="p-1.5 rounded-lg bg-[#151521] border border-white/10 text-zinc-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 onClick={quickToggleScript}
                 title="Cycle EN+हिंदी Mix / Roman / Devanagari"
@@ -1994,6 +2145,22 @@ export default function App() {
               />
             )}
 
+            <StageOverlays
+              hudOverlay={hudOverlay}
+              flashKey={flashKey}
+              cutTransition={revealMode === 'venetian_flash' ? 'venetian' : activeTemplateObj?.cutTransition || 'none'}
+              currentClock={formatClock(currentTime)}
+            />
+
+            {activeDepthMaskUrl && activeTemplateObj?.depthBehind && (
+              <img
+                src={activeDepthMaskUrl}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 z-20 h-full w-full object-cover pointer-events-none"
+              />
+            )}
+
             {showSafeZone && (
               <div className="absolute inset-0 pointer-events-none z-20">
                 <div className="absolute top-0 inset-x-0 h-14 bg-red-500/15 border-b border-dashed border-red-400/50 text-[9px] text-red-200 p-2">IG Top Bar</div>
@@ -2013,7 +2180,7 @@ export default function App() {
                 transform: `translateX(-50%) rotate(${rotation}deg)`,
                 textAlign,
               }}
-              className="group touch-stage absolute z-10 cursor-move px-2 py-2.5 rounded-lg border border-transparent hover:border-fuchsia-400/60 active:border-fuchsia-400/80 overflow-hidden transition-colors"
+              className="group touch-none touch-stage absolute z-10 cursor-move px-2 py-2.5 rounded-lg border border-transparent hover:border-fuchsia-400/60 active:border-fuchsia-400/80 overflow-hidden transition-colors"
             >
               <div data-resize="1" onPointerDown={startResize('x')} className="opacity-0 group-hover:opacity-100 absolute right-0 top-1/2 -translate-y-1/2 w-2 h-8 bg-fuchsia-400 rounded-full cursor-ew-resize" />
               <div data-resize="1" onPointerDown={startResize('y')} className="opacity-0 group-hover:opacity-100 absolute bottom-0 left-1/2 -translate-x-1/2 h-2 w-8 bg-fuchsia-400 rounded-full cursor-ns-resize" />
@@ -2023,68 +2190,35 @@ export default function App() {
                 ref={contentRef}
                 style={{ transform: `translateY(${overflowShiftY}px)`, transition: 'transform 220ms ease-out' }}
               >
-                {activeLine && (
-                  <>
-                    <div
-                      className={`flex flex-wrap gap-x-2 gap-y-1 items-baseline ${
-                        textAlign === 'center' ? 'justify-center' : textAlign === 'right' ? 'justify-end' : 'justify-start'
-                      }`}
-                    >
-                      {activeLine.words.map((word, wIdx) => {
-                        const isStarted = effectiveTime >= word.start;
-                        const isActive = effectiveTime >= word.start && effectiveTime <= word.end;
-                        if (revealMode === 'word_pop' && !isActive) return null;
-                        if ((revealMode === 'word_buildup' || revealMode === 'buildup_highlight' || revealMode === 'typewriter') && !isStarted) return null;
-
-                        const rawDisp = getMainWordDisplay(word, wIdx);
-                        const display = formatCase(rawDisp);
-                        const isDeva = DEVA_RX.test(display);
-                        const scale = computeWordScale(word, wIdx, activeLine.words.length, isDeva) * (isDeva ? 1.12 : 1);
-                        const alaapActive = isActive && word.is_alaap && alaapVisualEffect !== 'off';
-
-                        return (
-                          <span
-                            key={word.id}
-                            className={`inline-block ls-tr-${wordTransition}`}
-                            style={{ '--ls-dur': `${transitionSpeed}ms` }}
-                          >
-                            <span
-                              className={`inline-block font-bold leading-tight px-1 rounded ${
-                                motionEffect !== 'none' ? `ls-mo-${motionEffect}` : ''
-                              } ${alaapActive ? `ls-alaap-${alaapVisualEffect}` : ''}`}
-                              style={{
-                                fontFamily: isDeva ? `"${devanagariFont}", sans-serif` : `"${latinFont}", sans-serif`,
-                                fontSize: `${Math.round(22 * scale)}px`,
-                                color: isActive && (revealMode === 'buildup_highlight' || revealMode === 'karaoke_line') ? accentColor : primaryColor,
-                                backgroundColor: isActive && pillBg !== 'transparent' ? pillBg : 'transparent',
-                                WebkitTextStroke: strokeWidth > 0 ? `${strokeWidth}px #000000` : undefined,
-                                letterSpacing: `${letterSpacing}px`,
-                                textShadow: `0 2px ${shadowBlur}px rgba(0,0,0,0.88)`,
-                                '--alaap-dur': `${Math.max(1.0, word.alaap_duration || 1.8)}s`,
-                              }}
-                            >
-                              {display}
-                            </span>
-                          </span>
-                        );
-                      })}
-                    </div>
-
-                    {activeStackSubtitle.text && (
-                      <div
-                        className="mt-2 text-[12px] text-zinc-200/90 font-medium leading-snug"
-                        style={{
-                          fontFamily: activeStackSubtitle.isDeva
-                            ? `"${devanagariFont}", sans-serif`
-                            : `"${latinFont}", sans-serif`,
-                          textShadow: '0 2px 8px rgba(0,0,0,0.85)',
-                        }}
-                      >
-                        {activeStackSubtitle.text}
-                      </div>
-                    )}
-                  </>
-                )}
+                <CaptionRenderer
+                  activeLine={activeLine}
+                  activeLineIndex={activeLineIndex}
+                  lines={lines}
+                  effectiveTime={effectiveTime}
+                  template={activeTemplateObj}
+                  scriptMode={scriptMode}
+                  bilingualStackMode={bilingualStackMode}
+                  revealMode={revealMode}
+                  wordTransition={wordTransition}
+                  transitionSpeed={transitionSpeed}
+                  motionEffect={motionEffect}
+                  sizingStyle={sizingStyle}
+                  alaapVisualEffect={alaapVisualEffect}
+                  latinFont={latinFont}
+                  devanagariFont={devanagariFont}
+                  primaryColor={primaryColor}
+                  accentColor={accentColor}
+                  paletteColors={activePalette}
+                  strokeWidth={strokeWidth}
+                  shadowBlur={shadowBlur}
+                  pillBg={pillBg}
+                  textCase={textCase}
+                  textAlign={textAlign}
+                  getMainWordDisplay={getMainWordDisplay}
+                  formatCase={formatCase}
+                  computeWordScale={computeWordScale}
+                  stackSubtitle={activeStackSubtitle}
+                />
               </div>
             </div>
 
@@ -2216,29 +2350,23 @@ export default function App() {
             {activeTab === 'templates' && (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center gap-2">
-                  {[
-                    ['all', 'All'],
-                    ['instagram', 'Instagram'],
-                    ['filmora', 'Filmora'],
-                    ['capcut', 'CapCut'],
-                    ['signature', 'Signature'],
-                  ].map(([cat, lbl]) => (
+                  {MEGA_TEMPLATE_CATEGORIES.map(({ id, label }) => (
                     <button
-                      key={cat}
-                      onClick={() => setTemplateFilter(cat)}
+                      key={id}
+                      onClick={() => setTemplateFilter(id)}
                       className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
-                        templateFilter === cat
+                        templateFilter === id
                           ? 'bg-fuchsia-600/25 border-fuchsia-400 text-white'
                           : 'bg-[#12121c] border-white/10 text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      {lbl}
+                      {label}
                     </button>
                   ))}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {visibleTemplates.map((tpl) => {
+                  {[...visibleTemplates, ...visibleSavedKits].map((tpl) => {
                     const isCustom = String(tpl.id).startsWith('kit_');
                     const active = activeTemplateId === tpl.id;
                     return (
@@ -2380,7 +2508,7 @@ export default function App() {
                     <Flame className="w-3.5 h-3.5" /> Alaap / Sustained Note Visual Effect
                   </h3>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    {ALAAP_VISUAL_EFFECTS.map((ef) => (
+                    {MEGA_ALAAP_EFFECTS.map((ef) => (
                       <button
                         key={ef.id}
                         onClick={() => setAlaapVisualEffect(ef.id)}
@@ -2405,7 +2533,7 @@ export default function App() {
                 <div>
                   <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2">Caption Reveal Modes</h3>
                   <div className="grid grid-cols-2 gap-3">
-                    {REVEAL_MODES.map((m) => (
+                    {MEGA_REVEAL_MODES.map((m) => (
                       <button
                         key={m.id}
                         onClick={() => setRevealMode(m.id)}
@@ -2435,7 +2563,7 @@ export default function App() {
                     </div>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {WORD_TRANSITIONS.map((t) => (
+                    {MEGA_WORD_TRANSITIONS.map((t) => (
                       <button
                         key={t.id}
                         onClick={() => setWordTransition(t.id)}
@@ -2453,7 +2581,7 @@ export default function App() {
                 <div>
                   <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2">Motion Effect (None First)</h3>
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                    {MOTION_EFFECTS.map((m) => (
+                    {MEGA_MOTION_EFFECTS.map((m) => (
                       <button
                         key={m.id}
                         onClick={() => setMotionEffect(m.id)}
@@ -2471,7 +2599,7 @@ export default function App() {
                 <div>
                   <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2">Dynamic Text Sizing Style</h3>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {SIZING_STYLES.map((s) => (
+                    {MEGA_SIZING_STYLES.map((s) => (
                       <button
                         key={s.id}
                         onClick={() => setSizingStyle(s.id)}

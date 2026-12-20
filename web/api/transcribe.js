@@ -1,3 +1,9 @@
+export const config = {
+  api: {
+    bodyParser: { sizeLimit: '5mb' },
+  },
+};
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
   const apiKey = req.headers['x-groq-key'] || process.env.GROQ_API_KEY;

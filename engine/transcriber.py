@@ -35,6 +35,7 @@ class StableWhisperEngine:
     """Thread-safe singleton loader for stable-ts + Faster-Whisper large-v3."""
 
     _lock = threading.Lock()
+    _inference_lock = threading.Lock()
     _model = None
     _loaded_name: Optional[str] = None
 
@@ -67,42 +68,43 @@ class StableWhisperEngine:
         max_words_per_line: int = 6,
     ) -> Dict[str, Any]:
         """Run forced alignment if reference lyrics are provided, otherwise transcribe."""
-        model = cls.get_model()
-        lang_code = LANGUAGE_MAP.get((language_hint or "auto").lower(), None)
+        with cls._inference_lock:
+            model = cls.get_model()
+            lang_code = LANGUAGE_MAP.get((language_hint or "auto").lower(), None)
 
-        mode_used = "stable_ts_faster_whisper_transcribe"
-        if reference_lyrics and len(reference_lyrics.strip()) > 10:
-            cleaned = clean_plain_lyrics(reference_lyrics)
-            logger.info("Running lyrics-guided forced alignment (%d chars)...", len(cleaned))
-            try:
-                result = model.align(
-                    vocals_16k_wav,
-                    cleaned,
-                    language=lang_code or "hi",
-                    vad=False,
-                    original_split=True,
-                    fast_mode=False,
-                )
-                mode_used = "stable_ts_forced_alignment"
-            except Exception as align_err:
-                logger.warning(
-                    "Forced alignment failed (%s); falling back to full transcription.",
-                    align_err,
-                )
+            mode_used = "stable_ts_faster_whisper_transcribe"
+            if reference_lyrics and len(reference_lyrics.strip()) > 10:
+                cleaned = clean_plain_lyrics(reference_lyrics)
+                logger.info("Running lyrics-guided forced alignment (%d chars)...", len(cleaned))
+                try:
+                    result = model.align(
+                        vocals_16k_wav,
+                        cleaned,
+                        language=lang_code or "hi",
+                        vad=False,
+                        original_split=True,
+                        fast_mode=False,
+                    )
+                    mode_used = "stable_ts_forced_alignment"
+                except Exception as align_err:
+                    logger.warning(
+                        "Forced alignment failed (%s); falling back to full transcription.",
+                        align_err,
+                    )
+                    result = cls._run_transcribe(model, vocals_16k_wav, lang_code)
+            else:
                 result = cls._run_transcribe(model, vocals_16k_wav, lang_code)
-        else:
-            result = cls._run_transcribe(model, vocals_16k_wav, lang_code)
 
-        # Preserve natural singing phrasing while avoiding mega-lines
-        try:
-            result.clamp_max()
-            if max_words_per_line and max_words_per_line > 0:
-                result.split_by_length(max_words=max_words_per_line)
-        except Exception as post_err:
-            logger.debug("Optional regroup skipped: %s", post_err)
+            # Preserve natural singing phrasing while avoiding mega-lines
+            try:
+                result.clamp_max()
+                if max_words_per_line and max_words_per_line > 0:
+                    result.split_by_length(max_words=max_words_per_line)
+            except Exception as post_err:
+                logger.debug("Optional regroup skipped: %s", post_err)
 
-        detected_lang = getattr(result, "language", None) or lang_code or "hi"
-        lines = cls._result_to_lines(result)
+            detected_lang = getattr(result, "language", None) or lang_code or "hi"
+            lines = cls._result_to_lines(result)
 
         return {
             "mode": mode_used,

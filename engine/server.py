@@ -22,6 +22,8 @@ from typing import Optional
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+import soundfile as sf
 
 from config import CONFIG
 from lrclib_client import fetch_best_lyrics, search_lrclib
@@ -94,8 +96,9 @@ async def api_transcribe(
     reference_lyrics: str = Form(""),
     auto_fetch_lrclib: bool = Form(True),
     enable_alaap_extend: bool = Form(True),
-    max_words_per_line: int = Form(6),
+    max_words_per_line: int = Form(6, ge=1, le=20),
     x_gemini_key: Optional[str] = Header(default=None),
+    x_gemini_model: Optional[str] = Header(default=None),
 ):
     t0 = time.perf_counter()
     job_id = uuid.uuid4().hex[:10]
@@ -112,9 +115,10 @@ async def api_transcribe(
 
         # STAGE 1: Vocal Separation (bypass if user explicitly chooses voiceover)
         skip_sep = content_type.lower() == "voiceover"
-        sep_info = VocalSeparator.separate_vocals(
-            input_media_path=input_path,
-            job_dir=job_dir,
+        sep_info = await run_in_threadpool(
+            VocalSeparator.separate_vocals,
+            input_path,
+            job_dir,
             skip_separation=skip_sep,
         )
 
@@ -130,32 +134,36 @@ async def api_transcribe(
                 used_lyrics = lrclib_match["plainLyrics"]
 
         # STAGE 2B: stable-ts + Faster-Whisper large-v3 (Forced Alignment or Transcription)
-        asr_out = StableWhisperEngine.transcribe_or_align(
-            vocals_16k_wav=sep_info["vocals_16k_wav"],
-            language_hint=language,
-            reference_lyrics=used_lyrics or None,
-            max_words_per_line=max_words_per_line,
+        asr_out = await run_in_threadpool(
+            StableWhisperEngine.transcribe_or_align,
+            sep_info["vocals_16k_wav"],
+            language,
+            used_lyrics or None,
+            max_words_per_line,
         )
 
         # STAGE 3: Vocal Sustain & Alaap Tail Extender + Instagram Phrase Continuity
         if enable_alaap_extend and content_type.lower() == "song":
-            sustain_out = extend_vocal_sustains_and_alaaps(
-                lines=asr_out["lines"],
-                vocals_16k_wav=sep_info["vocals_16k_wav"],
+            sustain_out = await run_in_threadpool(
+                extend_vocal_sustains_and_alaaps,
+                asr_out["lines"],
+                sep_info["vocals_16k_wav"],
             )
         else:
             sustain_out = {
                 "lines": asr_out["lines"],
-                "duration": asr_out["lines"][-1]["end"] if asr_out["lines"] else 0.0,
+                "duration": float(sf.info(sep_info["full_wav"]).duration),
                 "alaap_count": 0,
                 "waveform": [],
             }
 
         # STAGE 4: Timestamp-Locked Dual-Script & Strict Alaap-Only Stylizer
-        enriched_lines = enrich_lines_with_scripts_and_alaap(
-            lines=sustain_out["lines"],
-            detected_language=asr_out["detected_language"],
-            api_key=x_gemini_key or CONFIG.gemini_api_key,
+        enriched_lines = await run_in_threadpool(
+            enrich_lines_with_scripts_and_alaap,
+            sustain_out["lines"],
+            asr_out["detected_language"],
+            x_gemini_key or CONFIG.gemini_api_key,
+            (x_gemini_model or CONFIG.gemini_model).strip(),
         )
 
         elapsed = round(time.perf_counter() - t0, 2)
@@ -168,6 +176,7 @@ async def api_transcribe(
                 "detected_language": asr_out["detected_language"],
                 "lrclib_matched": bool(lrclib_match),
                 "alaap_words_detected": sustain_out["alaap_count"],
+                "total_words": sum(len(line.get("words", [])) for line in enriched_lines),
             },
             "duration": sustain_out["duration"],
             "waveform": sustain_out["waveform"],
@@ -184,12 +193,15 @@ async def api_transcribe(
 async def api_vibe_style(
     req: VibeRequest,
     x_gemini_key: Optional[str] = Header(default=None),
+    x_gemini_model: Optional[str] = Header(default=None),
 ):
     try:
-        style = generate_vibe_blueprint(
-            vibe_description=req.vibe,
-            sample_lyrics=req.sample_lyrics,
-            api_key=x_gemini_key or CONFIG.gemini_api_key,
+        style = await run_in_threadpool(
+            generate_vibe_blueprint,
+            req.vibe,
+            req.sample_lyrics,
+            x_gemini_key or CONFIG.gemini_api_key,
+            (x_gemini_model or CONFIG.gemini_model).strip(),
         )
         return {"style": style}
     except Exception as e:

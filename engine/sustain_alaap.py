@@ -87,7 +87,10 @@ def extend_vocal_sustains_and_alaaps(
     # Adaptive noise floor & active vocal threshold based on this song's vocal stem
     nonzero_rms = rms[rms > 1e-5]
     if len(nonzero_rms) > 10:
-        noise_floor = float(np.percentile(nonzero_rms, 15))
+        # Include silent frames when estimating the floor. Using only nonzero
+        # frames treats every sung frame as background noise in clean stems,
+        # which can make the sustain threshold higher than the voice itself.
+        noise_floor = float(np.percentile(rms, 15))
         median_vocal = float(np.percentile(nonzero_rms, 65))
     else:
         noise_floor = 0.002
