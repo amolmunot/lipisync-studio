@@ -82,19 +82,20 @@ export function StageOverlays({
   flashKey = 0,
   cutTransition = 'none',
   currentClock = '00:00',
+  compact = false,
 }) {
   return (
     <>
       {/* Camera REC viewfinder with pulsing dot & L-shaped corner brackets */}
       {hudOverlay === 'rec_viewfinder' && (
-        <div className="absolute inset-3 z-20 pointer-events-none select-none">
-          <div className="absolute top-0 left-0 w-5 h-5 border-t-[1.5px] border-l-[1.5px] border-white/85" />
-          <div className="absolute top-0 right-0 w-5 h-5 border-t-[1.5px] border-r-[1.5px] border-white/85" />
-          <div className="absolute bottom-0 left-0 w-5 h-5 border-b-[1.5px] border-l-[1.5px] border-white/85" />
-          <div className="absolute bottom-0 right-0 w-5 h-5 border-b-[1.5px] border-r-[1.5px] border-white/85" />
+        <div className={`absolute ${compact ? 'inset-2' : 'inset-3'} z-20 pointer-events-none select-none`}>
+          <div className={`${compact ? 'w-3.5 h-3.5' : 'w-5 h-5'} absolute top-0 left-0 border-t-[1.5px] border-l-[1.5px] border-white/85`} />
+          <div className={`${compact ? 'w-3.5 h-3.5' : 'w-5 h-5'} absolute top-0 right-0 border-t-[1.5px] border-r-[1.5px] border-white/85`} />
+          <div className={`${compact ? 'w-3.5 h-3.5' : 'w-5 h-5'} absolute bottom-0 left-0 border-b-[1.5px] border-l-[1.5px] border-white/85`} />
+          <div className={`${compact ? 'w-3.5 h-3.5' : 'w-5 h-5'} absolute bottom-0 right-0 border-b-[1.5px] border-r-[1.5px] border-white/85`} />
           <div className="absolute top-3 left-3.5 flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.9)] ls-rec-pulse" />
-            <span className="text-[11px] font-mono font-bold tracking-[0.14em] text-white drop-shadow">
+            <span className={`${compact ? 'text-[8px]' : 'text-[11px]'} font-mono font-bold tracking-[0.14em] text-white drop-shadow`}>
               REC
             </span>
           </div>
@@ -103,15 +104,15 @@ export function StageOverlays({
 
       {/* Glowing amber focus ring centered around subject */}
       {hudOverlay === 'halo_ring' && (
-        <div className="absolute inset-0 z-10 pointer-events-none flex items-center justify-center pb-14">
-          <div className="w-48 h-48 rounded-full border-2 border-amber-200/80 shadow-[0_0_32px_rgba(253,230,138,0.45),inset_0_0_24px_rgba(251,191,36,0.22)]" />
+        <div className={`absolute inset-0 z-10 pointer-events-none flex items-center justify-center ${compact ? 'pb-0' : 'pb-14'}`}>
+          <div className={`${compact ? 'w-20 h-20' : 'w-48 h-48'} rounded-full border-2 border-amber-200/80 shadow-[0_0_32px_rgba(253,230,138,0.45),inset_0_0_24px_rgba(251,191,36,0.22)]`} />
         </div>
       )}
 
       {/* Soft translucent bokeh circle spotlight */}
       {hudOverlay === 'bokeh_spotlight' && (
         <div className="absolute inset-0 z-10 pointer-events-none flex items-center justify-center">
-          <div className="w-44 h-44 rounded-full bg-white/15 blur-xl" />
+          <div className={`${compact ? 'w-24 h-24' : 'w-44 h-44'} rounded-full bg-white/15 blur-xl`} />
         </div>
       )}
 

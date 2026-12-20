@@ -8,6 +8,11 @@ import {
   MEGA_ALAAP_EFFECTS,
   MEGA_MOTION_EFFECTS,
   MEGA_SIZING_STYLES,
+  LATIN_FONTS,
+  DEVANAGARI_FONTS,
+  FONT_PAIRS,
+  SCRIPT_MODES,
+  loadGoogleFont,
   loadMegaFonts,
 } from './data/megaTemplates';
 import { StageOverlays } from './components/StageOverlays';
@@ -18,9 +23,6 @@ import {
   Cpu, Flame, Trash2, Save, Replace, Film, FileJson, FileText, Copy, Check,
   Music, Mic, AlertTriangle, RefreshCw, FolderOpen
 } from 'lucide-react';
-import {
-  LATIN_FONTS, DEVANAGARI_FONTS, FONT_PAIRS, SCRIPT_MODES, loadGoogleFont
-} from './data/templates';
 import { DEMO_OKE_JAANU } from './data/demos';
 import {
   searchSongLyricsLRCLIB, transcribeWithPrecisionEngine,
@@ -1057,52 +1059,138 @@ async function transcribeWithGroqHybrid({
 // LIVE MINI PREVIEW (V6 TALL TEMPLATE + ANIMATE CARDS)
 // ============================================================================
 
+const TEMPLATE_PREVIEW_LINE = {
+  id: 'template-preview-line',
+  start: 0,
+  end: 4,
+  words: [
+    { id: 'preview-1', en: 'Raat', hi: 'रात', raw: 'Raat', script: 'en', start: 0.12, end: 0.66 },
+    { id: 'preview-2', en: 'ki', hi: 'की', raw: 'ki', script: 'hi', start: 0.74, end: 1.28 },
+    { id: 'preview-3', en: 'khamoshi', hi: 'ख़ामोशी', raw: 'khamoshi', script: 'en', start: 1.36, end: 1.9 },
+    { id: 'preview-4', en: 'mein', hi: 'में', raw: 'mein', script: 'hi', start: 1.98, end: 2.52 },
+    { id: 'preview-5', en: 'tum', hi: 'तुम', raw: 'tum', script: 'hi', is_alaap: true, start: 2.6, end: 3.14 },
+  ],
+};
+
+const PREVIEW_DEVA_RX = /[\u0900-\u097F]/;
+
+function getTemplatePreviewWord(word, index, scriptMode = 'mix') {
+  switch (scriptMode) {
+    case 'english': return word.en;
+    case 'devanagari': return word.hi;
+    case 'alternate_line': return word.en;
+    case 'alternate_word': return index % 2 === 0 ? word.en : word.hi;
+    case 'alaap_focus': return word.is_alaap ? word.hi : word.en;
+    case 'random_mix': return index % 2 === 0 ? word.hi : word.en;
+    default: return word.script === 'hi' ? word.hi : word.en;
+  }
+}
+
+function getTemplatePreviewScale(word, index, total, isDeva, sizingStyle) {
+  if (sizingStyle === 'last_word_bigger' && index === total - 1) return 1.28;
+  if (sizingStyle === 'en_small_hi_big') return isDeva ? 1.12 : 0.92;
+  if (sizingStyle === 'en_big_hi_small') return isDeva ? 0.9 : 1.12;
+  if (sizingStyle === 'hero_emphasizer' && (word.is_alaap || index === total - 1)) return 1.24;
+  if (sizingStyle === 'crescendo') return 0.82 + index * 0.09;
+  if (sizingStyle === 'top_big_bottom_small') return index === 0 ? 1.14 : 0.95;
+  if (sizingStyle === 'random_editorial') return [1.08, 0.92, 1.16, 0.9, 1.22][index % 5];
+  return 1;
+}
+
+function TemplatePreviewCard({ template, active, tick }) {
+  const fp = FONT_PAIRS.find((fontPair) => fontPair.id === template.fontPairId);
+  const latinFont = template.latinFont || fp?.latin || 'Playfair Display';
+  const devanagariFont = template.devanagariFont || fp?.devanagari || 'Rozha One';
+  const scriptMode = template.scriptMode || 'mix';
+  const revealMode = template.revealMode || 'buildup_highlight';
+  const sizingStyle = template.sizingStyle || 'uniform';
+  const paletteColors = MEGA_COLOR_PALETTES.find((palette) => palette.id === template.paletteId)?.colors || null;
+  const formatCase = (value) => {
+    if (template.textCase === 'upper') return value.toLocaleUpperCase();
+    if (template.textCase === 'lower') return value.toLocaleLowerCase();
+    return value;
+  };
+  const stackSubtitle = revealMode === 'dual_script_echo'
+    ? (() => {
+        const useEnglish = scriptMode.includes('deva');
+        const text = TEMPLATE_PREVIEW_LINE.words.map((word) => useEnglish ? word.en : word.hi).join(' ');
+        return { text, isDeva: PREVIEW_DEVA_RX.test(text) };
+      })()
+    : { text: '', isDeva: false };
+
+  return (
+    <div
+      className={`relative h-28 w-full rounded-xl overflow-hidden border transition ${
+        active
+          ? 'border-fuchsia-400/70 shadow-[0_0_22px_rgba(217,70,239,0.14)]'
+          : 'border-white/10 group-hover:border-white/25'
+      }`}
+      style={{
+        backgroundColor: '#080910',
+        backgroundImage: `radial-gradient(ellipse at 50% 43%, ${template.accentColor || '#fbbf24'}38 0%, transparent 48%), radial-gradient(ellipse at 50% 115%, rgba(11,12,23,0.1) 0%, #080910 75%), linear-gradient(145deg, #1a1723, #090a12 62%, #17111c)`,
+      }}
+    >
+      <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-white/[0.04] pointer-events-none" />
+      <div className="absolute inset-x-4 top-3 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent pointer-events-none" />
+      <StageOverlays
+        hudOverlay={template.hudOverlay || 'none'}
+        flashKey={tick + 1}
+        cutTransition={template.cutTransition || 'none'}
+        currentClock="00:08"
+        compact
+      />
+      <div className="absolute inset-x-1 top-1/2 -translate-y-1/2 z-10 flex justify-center px-2">
+        <div className="w-full">
+          <CaptionRenderer
+            activeLine={TEMPLATE_PREVIEW_LINE}
+            activeLineIndex={0}
+            lines={[TEMPLATE_PREVIEW_LINE]}
+            effectiveTime={0.39 + tick * 0.62}
+            template={{ ...template, italic: template.italic ?? false }}
+            scriptMode={scriptMode}
+            bilingualStackMode="inline"
+            revealMode={revealMode}
+            wordTransition={template.wordTransition || 'smooth_rise'}
+            transitionSpeed={420}
+            motionEffect={template.motionEffect || 'none'}
+            sizingStyle={sizingStyle}
+            alaapVisualEffect={template.alaapVisualEffect || 'off'}
+            latinFont={latinFont}
+            devanagariFont={devanagariFont}
+            primaryColor={template.primaryColor || '#ffffff'}
+            accentColor={template.accentColor || '#fbbf24'}
+            paletteColors={paletteColors}
+            strokeWidth={template.strokeWidth || 0}
+            shadowBlur={template.shadowBlur ?? 12}
+            pillBg={template.pillBg || 'transparent'}
+            textCase={template.textCase || 'normal'}
+            textAlign="center"
+            getMainWordDisplay={(word, index) => getTemplatePreviewWord(word, index, scriptMode)}
+            formatCase={formatCase}
+            computeWordScale={(word, index, total, isDeva) =>
+              getTemplatePreviewScale(word, index, total, isDeva, sizingStyle)
+            }
+            stackSubtitle={stackSubtitle}
+          />
+        </div>
+      </div>
+      {template.badge && (
+        <span className="absolute right-2 bottom-1.5 z-20 rounded-full border border-white/15 bg-black/45 px-1.5 py-0.5 text-[7px] font-bold tracking-[0.14em] text-white/65">
+          {template.badge}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function LiveMiniPreview({ type, id, active, template, tall = false }) {
   const [tick, setTick] = useState(0);
   useEffect(() => {
-    const iv = setInterval(() => setTick((t) => (t + 1) % 3), 850);
+    const iv = setInterval(() => setTick((t) => (t + 1) % 5), 850);
     return () => clearInterval(iv);
   }, []);
 
-  if (type === 'template' && template) {
-    const fp = FONT_PAIRS.find((f) => f.id === template.fontPairId);
-    const lFont = template.latinFont || fp?.latin || 'Playfair Display';
-    const dFont = template.devanagariFont || fp?.devanagari || 'Rozha One';
-    const activeAlaap = template.alaapVisualEffect && template.alaapVisualEffect !== 'off';
-    return (
-      <div
-        className={`h-24 w-full rounded-xl flex items-center justify-center gap-2 overflow-hidden px-3 border transition ${
-          active
-            ? 'bg-gradient-to-br from-fuchsia-950/70 via-[#161224] to-indigo-950/70 border-fuchsia-400/70'
-            : 'bg-[#090910] border-white/10 group-hover:border-white/25'
-        }`}
-      >
-        <span
-          className="font-bold leading-none"
-          style={{
-            fontFamily: `"${lFont}", sans-serif`,
-            color: template.primaryColor || '#ffffff',
-            fontSize: '15px',
-            textShadow: `0 2px ${template.shadowBlur ?? 12}px rgba(0,0,0,0.85)`,
-          }}
-        >
-          Oye
-        </span>
-        <span
-          className={`font-bold leading-none px-1.5 py-0.5 rounded ${activeAlaap ? `ls-alaap-${template.alaapVisualEffect}` : ''}`}
-          style={{
-            fontFamily: `"${dFont}", sans-serif`,
-            color: template.accentColor || '#fbbf24',
-            backgroundColor: template.pillBg && template.pillBg !== 'transparent' ? template.pillBg : 'transparent',
-            fontSize: '18px',
-            textShadow: `0 2px ${template.shadowBlur ?? 12}px rgba(0,0,0,0.85)`,
-          }}
-        >
-          जानूँ...
-        </span>
-      </div>
-    );
-  }
+  if (type === 'template' && template) return <TemplatePreviewCard template={template} active={active} tick={tick} />;
 
   const isAlaap = type === 'alaap';
   const words = isAlaap ? ['Oye', 'Jaanuuu...'] : ['Dheere', 'गम'];
