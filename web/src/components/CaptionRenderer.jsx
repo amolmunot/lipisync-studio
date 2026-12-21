@@ -33,6 +33,7 @@ export function CaptionRenderer({
   pillBg = 'transparent',
   textCase = 'normal',
   textAlign = 'center',
+  wordsPerLine = 5,
   getMainWordDisplay,
   formatCase,
   computeWordScale,
@@ -208,7 +209,11 @@ export function CaptionRenderer({
             : boxStyle.textClass || '';
 
           return (
-            <span
+            <React.Fragment key={word.id}>
+              {wIdx > 0 && wIdx % wordsPerLine === 0 && (
+                <span className="basis-full h-0" aria-hidden="true" />
+              )}
+              <span
               key={word.id}
               className={`relative inline-block ls-tr-${wordTransition} ${
                 revealMode === 'kinetic_slam' && isActive
@@ -264,7 +269,8 @@ export function CaptionRenderer({
                   <span className="inline-block w-[2px] h-[0.82em] bg-current ml-0.5 align-middle ls-cursor-blink" />
                 )}
               </span>
-            </span>
+              </span>
+            </React.Fragment>
           );
         })}
       </div>

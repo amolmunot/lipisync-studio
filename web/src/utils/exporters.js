@@ -3,8 +3,74 @@ import {
   paintStyledCaptionBoxOnCanvas,
   paintVenetianFlashOnCanvas,
 } from './canvasStylePainter';
+import html2canvas from 'html2canvas';
 
 const DEVA_RX = /[\u0900-\u097F]/;
+const mediaAudioCapture = new WeakMap();
+
+function paintPreviewBackground(ctx, width, height, preset) {
+  const gradients = {
+    midnight: ['#1e1033', '#121120', '#08080e'],
+    sunset: ['#431407', '#9f1239', '#7c2d12'],
+    aurora: ['#042f2e', '#0f766e', '#312e81'],
+    neon: ['#09090b', '#312e81', '#0f172a'],
+    paper: ['#fef3c7', '#d6d3d1', '#78716c'],
+  };
+  const colors = gradients[preset] || gradients.midnight;
+  const gradient = ctx.createLinearGradient(0, 0, width, height);
+  gradient.addColorStop(0, colors[0]);
+  gradient.addColorStop(0.58, colors[1]);
+  gradient.addColorStop(1, colors[2]);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, width, height);
+}
+
+async function getMediaAudioStream(mediaEl) {
+  const nativeCapture = mediaEl.captureStream || mediaEl.mozCaptureStream || mediaEl.webkitCaptureStream;
+  if (nativeCapture) {
+    try {
+      const stream = nativeCapture.call(mediaEl);
+      if (stream?.getAudioTracks().length) return stream;
+    } catch {}
+  }
+
+  let capture = mediaAudioCapture.get(mediaEl);
+  if (!capture) {
+    const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextCtor) return null;
+    const context = new AudioContextCtor();
+    const source = context.createMediaElementSource(mediaEl);
+    const destination = context.createMediaStreamDestination();
+    source.connect(destination);
+    source.connect(context.destination);
+    capture = { context, destination };
+    mediaAudioCapture.set(mediaEl, capture);
+  }
+  await capture.context.resume();
+  return capture.destination.stream;
+}
+
+async function capturePreviewCaption(previewCaptionEl, previewStageEl, width, height) {
+  if (!previewCaptionEl || !previewStageEl) return null;
+  const stageRect = previewStageEl.getBoundingClientRect();
+  const captionRect = previewCaptionEl.getBoundingClientRect();
+  if (!stageRect.width || !stageRect.height || !captionRect.width || !captionRect.height) return null;
+  const targetWidth = captionRect.width / stageRect.width * width;
+  const targetHeight = captionRect.height / stageRect.height * height;
+  const canvas = await html2canvas(previewCaptionEl, {
+    backgroundColor: null,
+    scale: targetWidth / captionRect.width,
+    logging: false,
+    useCORS: true,
+  });
+  return {
+    canvas,
+    x: (captionRect.left - stageRect.left) / stageRect.width * width,
+    y: (captionRect.top - stageRect.top) / stageRect.height * height,
+    width: targetWidth,
+    height: targetHeight,
+  };
+}
 
 function loadImageForCanvas(src) {
   if (!src) return Promise.resolve(null);
@@ -90,6 +156,9 @@ export async function exportWebMVideo({
   width = 720, height = 1280, fit = 'cover',
   filename = 'lipisync-reel.webm', format = 'webm',
   download = true, frameRate = 30, videoBitsPerSecond = 8_000_000,
+  includeBackground = true, previewBackground = 'midnight',
+  previewCaptionEl = null, previewStageEl = null,
+  wordsPerLine = 5,
   onProgress,
 }) {
   // Start playback while the export button's user activation is still active.
@@ -97,7 +166,9 @@ export async function exportWebMVideo({
   // reject a later play() call for audio/video elements.
   let playbackError = null;
   let playbackReady = Promise.resolve();
+  let mediaAudioStream = null;
   if (mediaEl) {
+    mediaAudioStream = await getMediaAudioStream(mediaEl);
     try {
       mediaEl.currentTime = 0;
     } catch {}
@@ -116,11 +187,8 @@ export async function exportWebMVideo({
   const ctx = canvas.getContext('2d');
 
   const stream = canvas.captureStream(frameRate);
-  if (mediaEl && typeof mediaEl.captureStream === 'function') {
-    try {
-      const mediaStream = mediaEl.captureStream();
-      mediaStream.getAudioTracks().forEach((t) => stream.addTrack(t));
-    } catch {}
+  if (mediaAudioStream) {
+    mediaAudioStream.getAudioTracks().forEach((track) => stream.addTrack(track));
   }
 
   const mimeCandidates = format === 'mp4'
@@ -162,6 +230,7 @@ export async function exportWebMVideo({
   let flashUntil = 0;
   let rafId = null;
   let recordingStarted = false;
+  const previewCaptionCache = new Map();
 
   try {
     recorder.start();
@@ -169,21 +238,17 @@ export async function exportWebMVideo({
     if (mediaEl) mediaEl.currentTime = 0;
 
     await new Promise((resolve, reject) => {
-      const tick = () => {
+      const tick = async () => {
         try {
           const elapsed = (performance.now() - startWall) / 1000;
           const mediaTime = mediaEl?.currentTime || 0;
           const t = mediaEl && !mediaEl.paused ? mediaTime : elapsed;
           const eff = t + (syncOffset || 0);
 
-          const grad = ctx.createLinearGradient(0, 0, 0, height);
-          grad.addColorStop(0, '#1e1033');
-          grad.addColorStop(0.5, '#121120');
-          grad.addColorStop(1, '#08080e');
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, width, height);
+          ctx.clearRect(0, 0, width, height);
+          if (includeBackground) paintPreviewBackground(ctx, width, height, previewBackground);
 
-          if (mediaEl && mediaIsVideo && mediaEl.readyState >= 2) {
+          if (includeBackground && mediaEl && mediaIsVideo && mediaEl.readyState >= 2) {
             const sourceWidth = mediaEl.videoWidth || width;
             const sourceHeight = mediaEl.videoHeight || height;
             const sourceRatio = sourceWidth / sourceHeight;
@@ -210,7 +275,7 @@ export async function exportWebMVideo({
             ctx.drawImage(mediaEl, drawX, drawY, drawWidth, drawHeight);
           }
 
-          paintStageOverlayOnCanvas(ctx, width, height, template?.hudOverlay, t);
+          if (includeBackground) paintStageOverlayOnCanvas(ctx, width, height, template?.hudOverlay, t);
 
           const lineIdx = lines.findIndex((l) => eff >= l.start && eff <= (l.display_end || l.end));
           if (
@@ -222,7 +287,24 @@ export async function exportWebMVideo({
           }
           lastLineIdx = lineIdx;
           const line = lineIdx >= 0 ? lines[lineIdx] : null;
-          if (line) {
+          let previewCaption = null;
+          if (previewCaptionEl && previewStageEl && line) {
+            const cacheKey = `${lineIdx}-${scriptMode}-${textCase}-${revealMode}-${previewBackground}`;
+            previewCaption = previewCaptionCache.get(cacheKey);
+            if (!previewCaption) {
+              previewCaption = await capturePreviewCaption(previewCaptionEl, previewStageEl, width, height);
+              if (previewCaption) previewCaptionCache.set(cacheKey, previewCaption);
+            }
+          }
+          if (previewCaption) {
+            ctx.drawImage(
+              previewCaption.canvas,
+              previewCaption.x,
+              previewCaption.y,
+              previewCaption.width,
+              previewCaption.height
+            );
+          } else if (line) {
             const yPos = (boxY / 100) * height;
             const tokens = line.words
               .map((word, index) => ({ word, index }))
@@ -258,10 +340,11 @@ export async function exportWebMVideo({
               primaryColor,
               accentColor: line.has_alaap && alaapVisualEffect !== 'off' ? accentColor : primaryColor || accentColor,
               isDeva,
+              wordsPerLine,
             });
           }
 
-          if (depthMaskImage) ctx.drawImage(depthMaskImage, 0, 0, width, height);
+          if (includeBackground && depthMaskImage) ctx.drawImage(depthMaskImage, 0, 0, width, height);
           if (performance.now() < flashUntil) paintVenetianFlashOnCanvas(ctx, width, height);
 
           onProgress?.(Math.min(99, Math.round((t / totalSec) * 100)));

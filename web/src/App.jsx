@@ -51,6 +51,13 @@ const QUALITY_OPTIONS = [
   { id: '4k', label: '4K', longSide: 3840 },
 ];
 const FRAME_RATES = [24, 30, 60];
+const PREVIEW_BACKGROUNDS = [
+  { id: 'midnight', label: 'Midnight', value: 'linear-gradient(145deg,#1e1033,#121120 56%,#08080e)' },
+  { id: 'sunset', label: 'Sunset', value: 'linear-gradient(145deg,#431407,#9f1239 48%,#7c2d12)' },
+  { id: 'aurora', label: 'Aurora', value: 'linear-gradient(145deg,#042f2e,#0f766e 48%,#312e81)' },
+  { id: 'neon', label: 'Neon', value: 'radial-gradient(circle at 30% 20%,#d946ef55,transparent 38%),linear-gradient(145deg,#09090b,#312e81 55%,#0f172a)' },
+  { id: 'paper', label: 'Studio Paper', value: 'radial-gradient(circle at 50% 15%,#fef3c7,#d6d3d1 58%,#78716c)' },
+];
 const createPlaceholderWaveform = () =>
   Array.from({ length: 100 }, (_, i) => Number((0.25 + 0.6 * Math.abs(Math.sin(i * 0.28))).toFixed(2)));
 
@@ -73,6 +80,29 @@ function getExportDimensions(aspectId, sourceWidth = 0, sourceHeight = 0, qualit
     const ratio = sourceWidth / sourceHeight;
     if (ratio >= 1) return { width: longSide, height: Math.max(2, Math.round(longSide / ratio)) };
     return { width: Math.max(2, Math.round(longSide * ratio)), height: longSide };
+  }
+
+  function reflowCaptionLines(lines, captionLineCount, wordsPerLine) {
+    const maxWords = Math.max(1, captionLineCount) * Math.max(1, wordsPerLine);
+    const next = [];
+    lines.forEach((line, lineIndex) => {
+      const words = line.words || [];
+      if (!words.length) return;
+      for (let offset = 0; offset < words.length; offset += maxWords) {
+        const chunk = words.slice(offset, offset + maxWords);
+        const chunkIndex = Math.floor(offset / maxWords);
+        next.push({
+          ...line,
+          id: `${line.id || `line_${lineIndex}`}_caption_${chunkIndex}`,
+          start: chunk[0]?.start ?? line.start,
+          end: chunk[chunk.length - 1]?.end ?? line.end,
+          display_end: chunk[chunk.length - 1]?.end ?? line.display_end ?? line.end,
+          words: chunk,
+          has_alaap: chunk.some((word) => word.is_alaap),
+        });
+      }
+    });
+    return next;
   }
   if (aspectId === '9:16') return { width: Math.round(longSide * 9 / 16), height: longSide };
   if (aspectId === '4:5') return { width: Math.round(longSide * 4 / 5), height: longSide };
@@ -1285,6 +1315,10 @@ export default function App() {
   const [aspectMode, setAspectMode] = useState('original');
   const [qualityMode, setQualityMode] = useState('hd');
   const [frameRate, setFrameRate] = useState(30);
+  const [exportBackgroundMode, setExportBackgroundMode] = useState('with_background');
+  const [previewBackgroundMode, setPreviewBackgroundMode] = useState('midnight');
+  const [captionLineCount, setCaptionLineCount] = useState(2);
+  const [captionWordsPerLine, setCaptionWordsPerLine] = useState(5);
   const [uploadedFile, setUploadedFile] = useState(null);
   const [duration, setDuration] = useState(DEMO_OKE_JAANU.duration);
   const [currentTime, setCurrentTime] = useState(0);
@@ -1345,6 +1379,7 @@ export default function App() {
   const [overflowShiftY, setOverflowShiftY] = useState(0);
   const stageRef = useRef(null);
   const contentRef = useRef(null);
+  const captionBoxRef = useRef(null);
   const mediaRef = useRef(null);
   const depthMaskInputRef = useRef(null);
   const [depthMaskUrl, setDepthMaskUrl] = useState(null);
@@ -1389,6 +1424,7 @@ export default function App() {
   const [findText, setFindText] = useState('');
   const [replaceText, setReplaceText] = useState('');
   const [exportProgress, setExportProgress] = useState(null);
+  const [processingProgress, setProcessingProgress] = useState(null);
   const [copiedFlag, setCopiedFlag] = useState(false);
 
   useEffect(() => {
@@ -1603,6 +1639,7 @@ export default function App() {
   const handleRealignExistingLines = async () => {
     if (!lines.length) return;
     setIsProcessing(true);
+    setProcessingProgress(8);
     setPipelineWarning(null);
     try {
       const isSong = contentType === 'song';
@@ -1614,7 +1651,10 @@ export default function App() {
         geminiKey,
         geminiModel,
         isSong,
-        onProgress: (msg) => setStatusLog(msg),
+        onProgress: (msg) => {
+          setStatusLog(msg);
+          setProcessingProgress((value) => Math.min(92, (value ?? 8) + 7));
+        },
       });
       let updated = res.lines;
       let alaapCount = 0;
@@ -1635,7 +1675,9 @@ export default function App() {
       setPipelineWarning(err.message);
       setStatusLog(`Re-align error: ${err.message}`);
     } finally {
+      setProcessingProgress(100);
       setIsProcessing(false);
+      setTimeout(() => setProcessingProgress(null), 700);
     }
   };
 
@@ -1655,6 +1697,7 @@ export default function App() {
     }
 
     setIsProcessing(true);
+    setProcessingProgress(8);
     setPipelineWarning(null);
 
     try {
@@ -1673,7 +1716,10 @@ export default function App() {
           geminiKey,
           geminiModel,
           isSong: true,
-          onProgress: (msg) => setStatusLog(msg),
+          onProgress: (msg) => {
+            setStatusLog(msg);
+            setProcessingProgress((value) => Math.min(92, (value ?? 8) + 7));
+          },
         });
         const ext = applyClientAlaapExtension(res.lines, decoded.mono16k, decoded.sampleRate);
         setLines(ext.lines);
@@ -1712,7 +1758,10 @@ export default function App() {
           contentType,
           syncedLrc: contentType === 'song' ? syncedLrc : '',
           referenceLyrics: contentType === 'song' ? referenceLyrics : '',
-          onProgress: (msg) => setStatusLog(msg),
+          onProgress: (msg) => {
+            setStatusLog(msg);
+            setProcessingProgress((value) => Math.min(92, (value ?? 8) + 6));
+          },
         });
         if (data.mono16k) {
           decodedAudioRef.current = {
@@ -1725,6 +1774,7 @@ export default function App() {
       }
 
       setLines(data.lines || []);
+      setProcessingProgress(82);
       if (data.duration) setDuration(data.duration);
       if (data.waveform?.length) setWaveform(data.waveform);
       if (data.warning) setPipelineWarning(data.warning);
@@ -1739,7 +1789,9 @@ export default function App() {
       setPipelineWarning(err.message);
       setShowEngineModal(true);
     } finally {
+      setProcessingProgress(100);
       setIsProcessing(false);
+      setTimeout(() => setProcessingProgress(null), 700);
     }
   };
 
@@ -1968,6 +2020,11 @@ export default function App() {
     );
   };
 
+  const applyCaptionLayout = () => {
+    setLines((prev) => reflowCaptionLines(prev, captionLineCount, captionWordsPerLine));
+    setStatusLog(`Applied ${captionLineCount} caption line${captionLineCount === 1 ? '' : 's'} with ${captionWordsPerLine} words per line.`);
+  };
+
   const handleImportProject = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -2031,7 +2088,7 @@ export default function App() {
     e.target.value = '';
   };
 
-  const handleExportWebM = async () => {
+  const handleExportVideo = async (format = 'webm') => {
     setExportProgress(1);
     try {
       await exportWebMVideo({
@@ -2056,7 +2113,13 @@ export default function App() {
         fit: aspectMode === 'original' ? 'contain' : 'cover',
         frameRate,
         videoBitsPerSecond: qualityMode === '4k' ? 35_000_000 : qualityMode === '2k' ? 16_000_000 : 8_000_000,
-        filename: `lipisync-${aspectMode.replace(':', 'x')}.webm`,
+        filename: `lipisync-${aspectMode.replace(':', 'x')}.${format}`,
+        format,
+        includeBackground: exportBackgroundMode === 'with_background',
+        previewBackground: previewBackgroundMode,
+        previewCaptionEl: captionBoxRef.current,
+        previewStageEl: stageRef.current,
+        wordsPerLine: captionWordsPerLine,
         onProgress: setExportProgress,
       });
     } catch (err) {
@@ -2105,6 +2168,11 @@ export default function App() {
         filename: `lipisync-${aspectMode.replace(':', 'x')}.mp4`,
         format: 'mp4',
         download: false,
+        includeBackground: exportBackgroundMode === 'with_background',
+        previewBackground: previewBackgroundMode,
+        previewCaptionEl: captionBoxRef.current,
+        previewStageEl: stageRef.current,
+        wordsPerLine: captionWordsPerLine,
         onProgress: setExportProgress,
       });
       const file = new File([blob], `lipisync-${aspectMode.replace(':', 'x')}.mp4`, {
@@ -2169,6 +2237,30 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#08080c] text-zinc-100 flex flex-col">
+      {isProcessing && processingProgress !== null && (
+        <div className="fixed top-20 left-1/2 z-[70] -translate-x-1/2 w-[calc(100%-2rem)] max-w-md rounded-2xl border border-fuchsia-400/40 bg-[#11111c]/95 p-4 shadow-2xl backdrop-blur-xl">
+          <div className="flex items-center gap-4">
+            <div
+              className="relative grid h-14 w-14 shrink-0 place-items-center rounded-full"
+              style={{ background: `conic-gradient(#d946ef ${processingProgress * 3.6}deg,#27272a 0deg)` }}
+            >
+              <div className="absolute inset-[5px] grid place-items-center rounded-full bg-[#11111c]">
+                <span className="text-xs font-black text-fuchsia-200">{processingProgress}%</span>
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-sm font-bold">
+                <span className="h-2 w-2 rounded-full bg-fuchsia-400 ls-processing-dot" />
+                Syncing & transliteration
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">{statusLog}</p>
+            </div>
+          </div>
+          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-zinc-800">
+            <div className="h-full rounded-full bg-gradient-to-r from-fuchsia-500 via-violet-500 to-amber-400 transition-all" style={{ width: `${processingProgress}%` }} />
+          </div>
+        </div>
+      )}
       {/* V6 Top Studio Header */}
       <header className="min-h-14 py-2 border-b border-white/10 px-4 flex flex-wrap items-center justify-between gap-2 bg-[#0c0c13]/95 backdrop-blur">
         <div className="flex items-center gap-3 min-w-0">
@@ -2364,8 +2456,12 @@ export default function App() {
           {/* Responsive Preview Frame */}
           <div
             ref={stageRef}
-            style={{ aspectRatio: previewAspectRatio, width: 'min(300px, 100%)' }}
             className="relative shrink-0 rounded-[28px] overflow-hidden border border-white/15 shadow-2xl shadow-black/70 bg-gradient-to-b from-[#1e1033] via-[#121120] to-[#08080e] select-none"
+            style={{
+              aspectRatio: previewAspectRatio,
+              width: 'min(300px, 100%)',
+              background: PREVIEW_BACKGROUNDS.find((item) => item.id === previewBackgroundMode)?.value,
+            }}
           >
             {mediaUrl && mediaIsVideo && (
               <video
@@ -2416,6 +2512,7 @@ export default function App() {
 
             {/* Zero-Jump Top-Anchored Draggable + Resizable Caption Box */}
             <div
+              ref={captionBoxRef}
               onPointerDown={startDrag}
               style={{
                 left: `${boxX}%`,
@@ -2459,6 +2556,7 @@ export default function App() {
                   pillBg={pillBg}
                   textCase={textCase}
                   textAlign={textAlign}
+                  wordsPerLine={captionWordsPerLine}
                   getMainWordDisplay={getMainWordDisplay}
                   formatCase={formatCase}
                   computeWordScale={computeWordScale}
@@ -2725,6 +2823,41 @@ export default function App() {
                       </button>
                     ))}
                   </div>
+
+                  <div className="p-4 rounded-xl bg-[#12121c] border border-white/10 space-y-3">
+                    <div>
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Caption Lines & Word Count</h3>
+                      <p className="mt-1 text-[11px] text-zinc-500">Reflow existing captions into the selected line and word limits.</p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="text-[11px] text-zinc-400">
+                        Lines per caption
+                        <select
+                          value={captionLineCount}
+                          onChange={(e) => setCaptionLineCount(Number(e.target.value))}
+                          className="mt-1 w-full rounded-lg bg-[#090910] border border-white/15 px-3 py-2 text-zinc-100"
+                        >
+                          {[1, 2, 3].map((count) => <option key={count} value={count}>{count} line{count === 1 ? '' : 's'}</option>)}
+                        </select>
+                      </label>
+                      <label className="text-[11px] text-zinc-400">
+                        Words per line
+                        <select
+                          value={captionWordsPerLine}
+                          onChange={(e) => setCaptionWordsPerLine(Number(e.target.value))}
+                          className="mt-1 w-full rounded-lg bg-[#090910] border border-white/15 px-3 py-2 text-zinc-100"
+                        >
+                          {[2, 3, 4, 5, 6, 8, 10, 12].map((count) => <option key={count} value={count}>{count} words</option>)}
+                        </select>
+                      </label>
+                    </div>
+                    <button
+                      onClick={applyCaptionLayout}
+                      className="w-full px-3 py-2 rounded-lg bg-gradient-to-r from-indigo-600 to-fuchsia-600 text-xs font-bold"
+                    >
+                      Apply Caption Layout
+                    </button>
+                  </div>
                 </div>
 
                 {/* V6 Vertical SCRIPT MODES List */}
@@ -2877,6 +3010,21 @@ export default function App() {
             {/* TAB 4: V6 STYLE & FONTS (COMBINED) */}
             {activeTab === 'style' && (
               <div className="space-y-6">
+                <div className="p-4 rounded-xl bg-[#12121c] border border-white/10">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-3">Fun Preview Background</h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {PREVIEW_BACKGROUNDS.map((background) => (
+                      <button
+                        key={background.id}
+                        onClick={() => setPreviewBackgroundMode(background.id)}
+                        className={`rounded-xl border overflow-hidden transition ${previewBackgroundMode === background.id ? 'border-fuchsia-400 ring-1 ring-fuchsia-400/60' : 'border-white/10 hover:border-white/30'}`}
+                      >
+                        <div className="h-12" style={{ background: background.value }} />
+                        <div className="px-2 py-1.5 text-[10px] font-semibold text-zinc-300">{background.label}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 {/* AI Vibe & Font Director */}
                 <div className="p-4 rounded-xl bg-gradient-to-br from-fuchsia-950/40 to-indigo-950/40 border border-fuchsia-500/30 space-y-2.5">
                   <div className="text-xs font-bold flex items-center gap-1.5">
@@ -3218,6 +3366,9 @@ export default function App() {
 
                     {isEditing ? (
                       <div className="space-y-1.5">
+                        <p className="text-[10px] text-zinc-500">
+                          Hindi fields use your device&apos;s selected Hindi keyboard. Suggestions are supplied by that keyboard.
+                        </p>
                         {line.words.map((w, wIdx) => (
                           <div key={w.id} className="grid grid-cols-12 gap-1.5 items-center text-xs">
                             <input
@@ -3230,6 +3381,12 @@ export default function App() {
                               value={w.hi}
                               onChange={(e) => updateWordField(lIdx, wIdx, 'hi', e.target.value)}
                               placeholder="हिंदी"
+                              lang="hi-IN"
+                              inputMode="text"
+                              autoComplete="off"
+                              autoCorrect="on"
+                              spellCheck="true"
+                              enterKeyHint="done"
                               className="col-span-5 px-2 py-1 rounded bg-[#0a0a12] border border-white/15"
                             />
                             <button
@@ -3324,10 +3481,27 @@ export default function App() {
               <p className="text-[10px] text-zinc-500">
                 4K and 60 FPS require a capable mobile/desktop browser. The source video cannot add detail that was not present in the original.
               </p>
-              <button onClick={handleExportWebM} disabled={exportProgress !== null} className="w-full p-3 rounded-xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 font-bold flex items-center justify-between">
+              <label className="block rounded-xl bg-[#19192a] border border-white/10 p-3">
+                <span className="block mb-2 text-zinc-300">Export background</span>
+                <select
+                  value={exportBackgroundMode}
+                  onChange={(e) => setExportBackgroundMode(e.target.value)}
+                  className="w-full rounded-lg bg-[#11111c] border border-white/15 px-3 py-2 text-zinc-100"
+                >
+                  <option value="with_background">With preview background / source video</option>
+                  <option value="captions_only">Captions only — backgroundless</option>
+                </select>
+              </label>
+              <button onClick={() => handleExportVideo('mp4')} disabled={exportProgress !== null} className="w-full p-3 rounded-xl bg-gradient-to-r from-pink-600 to-orange-500 font-bold flex items-center justify-between">
+                <span className="flex items-center gap-2"><Film className="w-4 h-4" /> Export Captioned Video (.MP4)</span>
+                <span>{exportProgress !== null ? `${exportProgress}%` : 'Mobile / Social'}</span>
+              </button>
+              <p className="-mt-1 text-[10px] text-zinc-500">MP4: best for Instagram, TikTok, YouTube, WhatsApp, and mobile editors. Current Safari/Chrome is required for browser recording.</p>
+              <button onClick={() => handleExportVideo('webm')} disabled={exportProgress !== null} className="w-full p-3 rounded-xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 font-bold flex items-center justify-between">
                 <span className="flex items-center gap-2"><Film className="w-4 h-4" /> Export Captioned Video (.WebM)</span>
                 <span>{exportProgress !== null ? `${exportProgress}%` : `${exportDimensions.width}×${exportDimensions.height}`}</span>
               </button>
+              <p className="-mt-1 text-[10px] text-zinc-500">WebM: best for Chrome/Firefox and transparent backgroundless exports.</p>
               <button
                 onClick={handleShareToInstagram}
                 disabled={exportProgress !== null}
@@ -3337,10 +3511,10 @@ export default function App() {
                 <span>{exportProgress !== null ? `${exportProgress}%` : 'Mobile'}</span>
               </button>
               <button onClick={() => downloadTextFile('lipisync.srt', exportSRT(lines, scriptMode))} className="w-full p-2.5 rounded-xl bg-[#19192a] border border-white/10 hover:border-fuchsia-500/50 flex items-center gap-2">
-                <FileText className="w-4 h-4 text-amber-300" /> Download Subtitles (.SRT — Premiere / CapCut / Filmora)
+                <FileText className="w-4 h-4 text-amber-300" /> Download Subtitles (.SRT — Premiere / CapCut / Filmora Desktop; not mobile)
               </button>
               <button onClick={() => downloadTextFile('lipisync.vtt', exportVTT(lines, scriptMode))} className="w-full p-2.5 rounded-xl bg-[#19192a] border border-white/10 hover:border-fuchsia-500/50 flex items-center gap-2">
-                <FileText className="w-4 h-4 text-sky-300" /> Download Web Subtitles (.VTT)
+                <FileText className="w-4 h-4 text-sky-300" /> Download Web Subtitles (.VTT — browsers / YouTube / Vimeo)
               </button>
               <button
                 onClick={() => downloadTextFile('lipisync-project.json', exportProjectJSON({ lines, scriptMode, revealMode, wordTransition, motionEffect, sizingStyle, alaapVisualEffect, latinFont, devanagariFont }), 'application/json')}

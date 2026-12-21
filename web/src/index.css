@@ -81,6 +81,13 @@ html, body {
   to { transform: translateX(300%); }
 }
 
+@keyframes lsProcessingDot {
+  0%, 100% { opacity: 0.35; transform: scale(0.75); }
+  50% { opacity: 1; transform: scale(1.2); box-shadow: 0 0 14px rgba(217,70,239,0.9); }
+}
+
+.ls-processing-dot { animation: lsProcessingDot 1s ease-in-out infinite; }
+
 .ls-mo-float { animation: lsFloat 2.8s ease-in-out infinite; }
 .ls-mo-pulse { animation: lsPulse 2.2s ease-in-out infinite; }
 .ls-mo-drift { animation: lsDrift 3.2s ease-in-out infinite; }
