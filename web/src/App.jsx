@@ -21,7 +21,7 @@ import {
   Sparkles, Upload, Play, Pause, Download, Wand2,
   AlignLeft, AlignCenter, AlignRight, AlignJustify, ShieldCheck, Search, Edit3, X,
   Cpu, Flame, Trash2, Save, Replace, Film, FileJson, FileText, Copy, Check,
-  Music, Mic, AlertTriangle, RefreshCw, FolderOpen, Share2
+  Music, Mic, AlertTriangle, RefreshCw, FolderOpen, Share2, RotateCcw
 } from 'lucide-react';
 import { DEMO_OKE_JAANU } from './data/demos';
 import {
