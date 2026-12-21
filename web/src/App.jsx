@@ -21,7 +21,7 @@ import {
   Sparkles, Upload, Play, Pause, Download, Wand2,
   AlignLeft, AlignCenter, AlignRight, AlignJustify, ShieldCheck, Search, Edit3, X,
   Cpu, Flame, Trash2, Save, Replace, Film, FileJson, FileText, Copy, Check,
-  Music, Mic, AlertTriangle, RefreshCw, FolderOpen
+  Music, Mic, AlertTriangle, RefreshCw, FolderOpen, Share2
 } from 'lucide-react';
 import { DEMO_OKE_JAANU } from './data/demos';
 import {
@@ -2057,6 +2057,67 @@ export default function App() {
     }
   };
 
+  const handleShareToInstagram = async () => {
+    if (!navigator.share || !navigator.canShare) {
+      setPipelineWarning('Native sharing is not supported by this browser. Use a current mobile Safari or Chrome browser.');
+      return;
+    }
+    if (!mediaUrl || !mediaIsVideo) {
+      setPipelineWarning('Upload a video before sharing to Instagram / Edits.');
+      return;
+    }
+
+    setExportProgress(1);
+    try {
+      const blob = await exportWebMVideo({
+        mediaEl: mediaRef.current,
+        mediaIsVideo,
+        duration,
+        lines,
+        scriptMode,
+        revealMode,
+        alaapVisualEffect,
+        latinFont,
+        devanagariFont,
+        primaryColor,
+        accentColor,
+        boxY,
+        syncOffset,
+        textCase,
+        template: activeTemplateObj,
+        depthMaskUrl: activeDepthMaskUrl,
+        width: exportDimensions.width,
+        height: exportDimensions.height,
+        fit: aspectMode === 'original' ? 'contain' : 'cover',
+        filename: `lipisync-${aspectMode.replace(':', 'x')}.mp4`,
+        format: 'mp4',
+        download: false,
+        onProgress: setExportProgress,
+      });
+      const file = new File([blob], `lipisync-${aspectMode.replace(':', 'x')}.mp4`, {
+        type: 'video/mp4',
+      });
+      const shareData = {
+        files: [file],
+        title: 'LipiSync Reel',
+        text: 'Created with LipiSync',
+      };
+      if (!navigator.canShare(shareData)) {
+        throw new Error('This browser cannot share MP4 files from the web.');
+      }
+      await navigator.share(shareData);
+      setStatusLog('Share sheet opened. Choose Instagram Reels or Edits.');
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        const message = err?.message || 'Unknown sharing error';
+        setPipelineWarning(`Could not share to Instagram / Edits: ${message}`);
+        setStatusLog(`Share failed: ${message}`);
+      }
+    } finally {
+      setTimeout(() => setExportProgress(null), 1200);
+    }
+  };
+
   const visibleTemplates = templateFilter === 'all'
     ? MEGA_TEMPLATES
     : MEGA_TEMPLATES.filter((t) => t.category === templateFilter);
@@ -3224,6 +3285,14 @@ export default function App() {
               <button onClick={handleExportWebM} disabled={exportProgress !== null} className="w-full p-3 rounded-xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 font-bold flex items-center justify-between">
                 <span className="flex items-center gap-2"><Film className="w-4 h-4" /> Export Captioned Video (.WebM)</span>
                 <span>{exportProgress !== null ? `${exportProgress}%` : `${exportDimensions.width}×${exportDimensions.height}`}</span>
+              </button>
+              <button
+                onClick={handleShareToInstagram}
+                disabled={exportProgress !== null}
+                className="w-full p-3 rounded-xl bg-gradient-to-r from-pink-600 via-fuchsia-600 to-orange-500 font-bold flex items-center justify-between disabled:opacity-50"
+              >
+                <span className="flex items-center gap-2"><Share2 className="w-4 h-4" /> Share to Instagram / Edits</span>
+                <span>{exportProgress !== null ? `${exportProgress}%` : 'Mobile'}</span>
               </button>
               <button onClick={() => downloadTextFile('lipisync.srt', exportSRT(lines, scriptMode))} className="w-full p-2.5 rounded-xl bg-[#19192a] border border-white/10 hover:border-fuchsia-500/50 flex items-center gap-2">
                 <FileText className="w-4 h-4 text-amber-300" /> Download Subtitles (.SRT — Premiere / CapCut / Filmora)

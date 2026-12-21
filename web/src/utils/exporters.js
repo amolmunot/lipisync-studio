@@ -87,7 +87,8 @@ export async function exportWebMVideo({
   alaapVisualEffect, latinFont, devanagariFont, primaryColor, accentColor,
   boxY, syncOffset, textCase = 'normal', template, depthMaskUrl,
   width = 720, height = 1280, fit = 'cover',
-  filename = 'lipisync-reel.webm', onProgress,
+  filename = 'lipisync-reel.webm', format = 'webm',
+  download = true, onProgress,
 }) {
   // Start playback while the export button's user activation is still active.
   // Loading a depth mask below may yield to another task and cause browsers to
@@ -120,9 +121,21 @@ export async function exportWebMVideo({
     } catch {}
   }
 
-  const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-    ? 'video/webm;codecs=vp9'
-    : 'video/webm';
+  const mimeCandidates = format === 'mp4'
+    ? ['video/mp4;codecs=avc1.42E01E', 'video/mp4']
+    : ['video/webm;codecs=vp9', 'video/webm'];
+  const mimeType = mimeCandidates.find((candidate) =>
+    typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(candidate)
+  );
+  if (!mimeType) {
+    stream.getTracks().forEach((track) => track.stop());
+    mediaEl?.pause();
+    throw new Error(
+      format === 'mp4'
+        ? 'MP4 recording is not supported by this browser. Use a current mobile Safari/iOS browser.'
+        : 'No supported video recording format was found.'
+    );
+  }
   let recorder;
   try {
     recorder = new MediaRecorder(stream, { mimeType });
@@ -258,7 +271,8 @@ export async function exportWebMVideo({
     recorder.stop();
     const blob = await done;
     onProgress?.(100);
-    downloadBlob(filename, blob);
+    if (download) downloadBlob(filename, blob);
+    return blob;
   } finally {
     if (rafId !== null) cancelAnimationFrame(rafId);
     if (recordingStarted && recorder.state !== 'inactive') recorder.stop();
