@@ -260,6 +260,26 @@
   20%, 24%, 55% { opacity: 0.72; }
 }
 
+.ls-mo-wobble {
+  animation: ls-wobble 1.7s ease-in-out infinite;
+  transform-origin: center;
+}
+@keyframes ls-wobble {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  25% { transform: rotate(-2deg) translateY(-1px); }
+  50% { transform: rotate(1.5deg) translateY(1px); }
+  75% { transform: rotate(-1deg) translateY(-1px); }
+}
+
+.ls-mo-lofi_float {
+  animation: ls-lofi-float 3.6s ease-in-out infinite;
+}
+@keyframes ls-lofi-float {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  33% { transform: translate(2px, -3px) rotate(0.4deg); }
+  66% { transform: translate(-2px, 2px) rotate(-0.4deg); }
+}
+
 /* ===== Strict Alaap / Sustained Note Effects ===== */
 .ls-alaap-ethereal_bloom {
   animation: ls-bloom var(--alaap-dur, 1.8s) ease-in-out infinite alternate;

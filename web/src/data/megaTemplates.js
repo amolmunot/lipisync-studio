@@ -91,7 +91,7 @@ export function loadMegaFonts(fonts = null) {
 }
 
 export const MEGA_TEMPLATE_CATEGORIES = [
-  { id: 'all', label: 'All (48)' },
+  { id: 'all', label: 'All (49)' },
   { id: 'creator_hud', label: 'Creator HUD' },
   { id: 'comic', label: 'Comic Panels' },
   { id: 'luxe', label: 'Sexy / Luxe' },
@@ -163,6 +163,8 @@ export const MEGA_MOTION_EFFECTS = [
   { id: 'pulse_glow', name: 'Pulse Glow' },
   { id: 'neon_flicker', name: 'Neon Flicker' },
   { id: 'beat_breathe', name: 'Beat Breathe' },
+  { id: 'wobble', name: 'Wobble' },
+  { id: 'lofi_float', name: 'Lo-Fi Float' },
 ];
 
 export const MEGA_SIZING_STYLES = [
@@ -1773,5 +1775,39 @@ export const MEGA_TEMPLATES = [
     previewFrameColor: 'rgba(255,255,255,0.12)',
     boxStyle: { padding: '5px 10px' },
     decorations: { trailingMuted: true, letterSpacing: '0.02em' },
+  },
+  {
+    id: 'pehli_baar_cinematic',
+    name: 'Pehli Baar Cinematic',
+    badge: 'AESTHETIC',
+    category: 'aesthetic',
+    layoutMode: 'minimal_open',
+    depthBehind: false,
+    hudOverlay: 'none',
+    cutTransition: 'none',
+    scriptMode: 'mix',
+    revealMode: 'buildup_highlight',
+    wordTransition: 'smooth_rise',
+    motionEffect: 'wobble',
+    sizingStyle: 'uniform',
+    alaapVisualEffect: 'ethereal_bloom',
+    fontPairId: 'bollywood_cinema',
+    latinFont: 'Playfair Display',
+    devanagariFont: 'Yatra One',
+    primaryColor: '#fffbeb',
+    accentColor: '#f472b6',
+    paletteId: 'velvet_rose',
+    pillBg: 'transparent',
+    textCase: 'normal',
+    fontWeight: 'bold',
+    fontSize: 15,
+    strokeWidth: 0,
+    shadowBlur: 20,
+    previewBackground: '#09090f',
+    previewFrame: true,
+    previewFrameBackground: 'rgba(8,8,15,0.96)',
+    previewFrameColor: 'rgba(255,255,255,0.16)',
+    boxStyle: { padding: '5px 10px' },
+    decorations: { cinematicAccent: true },
   },
 ];

@@ -225,13 +225,13 @@ export function CaptionRenderer({
               )}
 
               <span
-                className={`relative inline-block font-extrabold leading-[1.04] px-0.5 ${
+                className={`relative inline-block ${template?.fontWeight === 'bold' ? 'font-bold' : 'font-extrabold'} leading-[1.04] px-0.5 ${
                   motionEffect !== 'none' ? `ls-mo-${motionEffect}` : ''
                 } ${alaapActive ? `ls-alaap-${alaapVisualEffect}` : ''} ${extraTextClass}`}
                 style={{
                   fontFamily: isDeva ? `"${devanagariFont}", sans-serif` : `"${latinFont}", sans-serif`,
                   fontStyle: template?.italic ? 'italic' : 'normal',
-                  fontSize: `${Math.round((layoutMode === 'editorial_tier' ? 23 : 20) * scale)}px`,
+                  fontSize: `${Math.round((template?.fontSize || (layoutMode === 'editorial_tier' ? 23 : 20)) * scale)}px`,
                   opacity: revealMode === 'blur_focus' && !isActive ? 0.62 : 1,
                   filter: revealMode === 'blur_focus' && !isActive ? 'blur(1px)' : undefined,
                   letterSpacing: isHero && dec.heroTracking ? dec.heroTracking : (dec.letterSpacing || undefined),
@@ -328,6 +328,13 @@ export function CaptionRenderer({
         )}
 
         {renderWords()}
+
+        {dec.cinematicAccent && (
+          <div className="relative h-5 mt-2" aria-hidden="true">
+            <div className="absolute left-1/2 -translate-x-1/2 top-2 w-16 h-1 rounded-full bg-fuchsia-400/90" />
+            <div className="absolute right-3 top-1 w-2.5 h-2.5 rounded-full bg-amber-400" />
+          </div>
+        )}
 
         {stackSubtitle.text && (
           <div
