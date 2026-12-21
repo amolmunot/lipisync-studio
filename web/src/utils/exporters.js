@@ -21,6 +21,7 @@ export function getWordDisplayText(word, scriptMode = 'mix', wIdx = 0, lIdx = 0)
   const hi = word.hi || word.raw || word.en || '';
   switch (scriptMode) {
     case 'english': return en;
+    case 'hinglish': return en;
     case 'devanagari': return hi;
     case 'alternate_line': return lIdx % 2 === 0 ? en : hi;
     case 'alternate_word': return wIdx % 2 === 0 ? en : hi;
@@ -88,7 +89,8 @@ export async function exportWebMVideo({
   boxY, syncOffset, textCase = 'normal', template, depthMaskUrl,
   width = 720, height = 1280, fit = 'cover',
   filename = 'lipisync-reel.webm', format = 'webm',
-  download = true, onProgress,
+  download = true, frameRate = 30, videoBitsPerSecond = 8_000_000,
+  onProgress,
 }) {
   // Start playback while the export button's user activation is still active.
   // Loading a depth mask below may yield to another task and cause browsers to
@@ -113,7 +115,7 @@ export async function exportWebMVideo({
   canvas.height = height;
   const ctx = canvas.getContext('2d');
 
-  const stream = canvas.captureStream(30);
+  const stream = canvas.captureStream(frameRate);
   if (mediaEl && typeof mediaEl.captureStream === 'function') {
     try {
       const mediaStream = mediaEl.captureStream();
@@ -138,7 +140,11 @@ export async function exportWebMVideo({
   }
   let recorder;
   try {
-    recorder = new MediaRecorder(stream, { mimeType });
+    recorder = new MediaRecorder(stream, {
+      mimeType,
+      videoBitsPerSecond,
+      audioBitsPerSecond: 192_000,
+    });
   } catch (err) {
     stream.getTracks().forEach((track) => track.stop());
     mediaEl?.pause();

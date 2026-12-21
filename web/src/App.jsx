@@ -45,6 +45,12 @@ const ASPECT_OPTIONS = [
   { id: '1:1', label: '1:1 Square', ratio: 1 },
   { id: '16:9', label: '16:9 Landscape', ratio: 16 / 9 },
 ];
+const QUALITY_OPTIONS = [
+  { id: 'hd', label: 'HD', longSide: 1920 },
+  { id: '2k', label: '2K', longSide: 2560 },
+  { id: '4k', label: '4K', longSide: 3840 },
+];
+const FRAME_RATES = [24, 30, 60];
 const createPlaceholderWaveform = () =>
   Array.from({ length: 100 }, (_, i) => Number((0.25 + 0.6 * Math.abs(Math.sin(i * 0.28))).toFixed(2)));
 
@@ -61,17 +67,18 @@ function getAspectRatio(aspectId, sourceWidth = 0, sourceHeight = 0) {
   return 9 / 16;
 }
 
-function getExportDimensions(aspectId, sourceWidth = 0, sourceHeight = 0) {
+function getExportDimensions(aspectId, sourceWidth = 0, sourceHeight = 0, quality = 'hd') {
+  const longSide = QUALITY_OPTIONS.find((item) => item.id === quality)?.longSide || 1920;
   if (aspectId === 'original' && sourceWidth > 0 && sourceHeight > 0) {
     const ratio = sourceWidth / sourceHeight;
-    if (ratio >= 1) return { width: 1280, height: Math.max(2, Math.round(1280 / ratio)) };
-    return { width: Math.max(2, Math.round(1280 * ratio)), height: 1280 };
+    if (ratio >= 1) return { width: longSide, height: Math.max(2, Math.round(longSide / ratio)) };
+    return { width: Math.max(2, Math.round(longSide * ratio)), height: longSide };
   }
-  if (aspectId === '9:16') return { width: 720, height: 1280 };
-  if (aspectId === '4:5') return { width: 1024, height: 1280 };
-  if (aspectId === '1:1') return { width: 1080, height: 1080 };
-  if (aspectId === '16:9') return { width: 1280, height: 720 };
-  return { width: 720, height: 1280 };
+  if (aspectId === '9:16') return { width: Math.round(longSide * 9 / 16), height: longSide };
+  if (aspectId === '4:5') return { width: Math.round(longSide * 4 / 5), height: longSide };
+  if (aspectId === '1:1') return { width: longSide, height: longSide };
+  if (aspectId === '16:9') return { width: longSide, height: Math.round(longSide * 9 / 16) };
+  return { width: Math.round(longSide * 9 / 16), height: longSide };
 }
 
 const DEVA_VOWELS = {
@@ -1276,6 +1283,8 @@ export default function App() {
   const [mediaIsVideo, setMediaIsVideo] = useState(false);
   const [mediaDimensions, setMediaDimensions] = useState({ width: 0, height: 0 });
   const [aspectMode, setAspectMode] = useState('original');
+  const [qualityMode, setQualityMode] = useState('hd');
+  const [frameRate, setFrameRate] = useState(30);
   const [uploadedFile, setUploadedFile] = useState(null);
   const [duration, setDuration] = useState(DEMO_OKE_JAANU.duration);
   const [currentTime, setCurrentTime] = useState(0);
@@ -2045,6 +2054,8 @@ export default function App() {
         width: exportDimensions.width,
         height: exportDimensions.height,
         fit: aspectMode === 'original' ? 'contain' : 'cover',
+        frameRate,
+        videoBitsPerSecond: qualityMode === '4k' ? 35_000_000 : qualityMode === '2k' ? 16_000_000 : 8_000_000,
         filename: `lipisync-${aspectMode.replace(':', 'x')}.webm`,
         onProgress: setExportProgress,
       });
@@ -2089,6 +2100,8 @@ export default function App() {
         width: exportDimensions.width,
         height: exportDimensions.height,
         fit: aspectMode === 'original' ? 'contain' : 'cover',
+        frameRate,
+        videoBitsPerSecond: qualityMode === '4k' ? 35_000_000 : qualityMode === '2k' ? 16_000_000 : 8_000_000,
         filename: `lipisync-${aspectMode.replace(':', 'x')}.mp4`,
         format: 'mp4',
         download: false,
@@ -2122,7 +2135,7 @@ export default function App() {
     ? MEGA_TEMPLATES
     : MEGA_TEMPLATES.filter((t) => t.category === templateFilter);
   const previewAspectRatio = getAspectRatio(aspectMode, mediaDimensions.width, mediaDimensions.height);
-  const exportDimensions = getExportDimensions(aspectMode, mediaDimensions.width, mediaDimensions.height);
+  const exportDimensions = getExportDimensions(aspectMode, mediaDimensions.width, mediaDimensions.height, qualityMode);
   const visibleSavedKits = templateFilter === 'all' ? savedKits : [];
 
   const filteredLatin = LATIN_FONTS.filter((f) => f.toLowerCase().includes(fontSearch.toLowerCase()));
@@ -3282,6 +3295,35 @@ export default function App() {
                   {exportDimensions.width}×{exportDimensions.height} · {aspectMode === 'original' ? 'Preserves source ratio' : 'Crops to selected ratio'}
                 </span>
               </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="rounded-xl bg-[#19192a] border border-white/10 p-3">
+                  <span className="block mb-2 text-zinc-300">Quality</span>
+                  <select
+                    value={qualityMode}
+                    onChange={(e) => setQualityMode(e.target.value)}
+                    className="w-full rounded-lg bg-[#11111c] border border-white/15 px-3 py-2 text-zinc-100"
+                  >
+                    {QUALITY_OPTIONS.map((option) => (
+                      <option key={option.id} value={option.id}>{option.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="rounded-xl bg-[#19192a] border border-white/10 p-3">
+                  <span className="block mb-2 text-zinc-300">Frame rate</span>
+                  <select
+                    value={frameRate}
+                    onChange={(e) => setFrameRate(Number(e.target.value))}
+                    className="w-full rounded-lg bg-[#11111c] border border-white/15 px-3 py-2 text-zinc-100"
+                  >
+                    {FRAME_RATES.map((fps) => (
+                      <option key={fps} value={fps}>{fps} FPS</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <p className="text-[10px] text-zinc-500">
+                4K and 60 FPS require a capable mobile/desktop browser. The source video cannot add detail that was not present in the original.
+              </p>
               <button onClick={handleExportWebM} disabled={exportProgress !== null} className="w-full p-3 rounded-xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 font-bold flex items-center justify-between">
                 <span className="flex items-center gap-2"><Film className="w-4 h-4" /> Export Captioned Video (.WebM)</span>
                 <span>{exportProgress !== null ? `${exportProgress}%` : `${exportDimensions.width}×${exportDimensions.height}`}</span>
