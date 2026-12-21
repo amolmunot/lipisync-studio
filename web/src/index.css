@@ -76,6 +76,10 @@ html, body {
   25% { transform: translateY(-3px) rotate(-1.2deg); }
   75% { transform: translateY(2px) rotate(1.2deg); }
 }
+@keyframes ls-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
 
 .ls-mo-float { animation: lsFloat 2.8s ease-in-out infinite; }
 .ls-mo-pulse { animation: lsPulse 2.2s ease-in-out infinite; }

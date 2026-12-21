@@ -37,6 +37,14 @@ const GROQ_KEY_STORAGE = 'lipisync_groq_api_key';
 const GEMINI_KEY_STORAGE = 'lipisync_gemini_api_key';
 const GEMINI_MODEL_STORAGE = 'lipisync_gemini_model';
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const LARGE_VIDEO_BYTES = 200 * 1024 * 1024;
+const ASPECT_OPTIONS = [
+  { id: 'original', label: 'Original', ratio: null },
+  { id: '9:16', label: '9:16 Reels', ratio: 9 / 16 },
+  { id: '4:5', label: '4:5 Portrait', ratio: 4 / 5 },
+  { id: '1:1', label: '1:1 Square', ratio: 1 },
+  { id: '16:9', label: '16:9 Landscape', ratio: 16 / 9 },
+];
 const createPlaceholderWaveform = () =>
   Array.from({ length: 100 }, (_, i) => Number((0.25 + 0.6 * Math.abs(Math.sin(i * 0.28))).toFixed(2)));
 
@@ -45,6 +53,26 @@ const createPlaceholderWaveform = () =>
 // ============================================================================
 
 const DEVA_RX = /[\u0900-\u097F]/;
+
+function getAspectRatio(aspectId, sourceWidth = 0, sourceHeight = 0) {
+  const option = ASPECT_OPTIONS.find((item) => item.id === aspectId);
+  if (option?.ratio) return option.ratio;
+  if (sourceWidth > 0 && sourceHeight > 0) return sourceWidth / sourceHeight;
+  return 9 / 16;
+}
+
+function getExportDimensions(aspectId, sourceWidth = 0, sourceHeight = 0) {
+  if (aspectId === 'original' && sourceWidth > 0 && sourceHeight > 0) {
+    const ratio = sourceWidth / sourceHeight;
+    if (ratio >= 1) return { width: 1280, height: Math.max(2, Math.round(1280 / ratio)) };
+    return { width: Math.max(2, Math.round(1280 * ratio)), height: 1280 };
+  }
+  if (aspectId === '9:16') return { width: 720, height: 1280 };
+  if (aspectId === '4:5') return { width: 1024, height: 1280 };
+  if (aspectId === '1:1') return { width: 1080, height: 1080 };
+  if (aspectId === '16:9') return { width: 1280, height: 720 };
+  return { width: 720, height: 1280 };
+}
 
 const DEVA_VOWELS = {
   'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo',
@@ -1246,6 +1274,8 @@ export default function App() {
   const [mediaUrl, setMediaUrl] = useState(null);
   const [mediaName, setMediaName] = useState('Oke Jaanu Alaap Demo');
   const [mediaIsVideo, setMediaIsVideo] = useState(false);
+  const [mediaDimensions, setMediaDimensions] = useState({ width: 0, height: 0 });
+  const [aspectMode, setAspectMode] = useState('original');
   const [uploadedFile, setUploadedFile] = useState(null);
   const [duration, setDuration] = useState(DEMO_OKE_JAANU.duration);
   const [currentTime, setCurrentTime] = useState(0);
@@ -1524,25 +1554,40 @@ export default function App() {
     setMediaUrl(url);
     setMediaName(file.name);
     setMediaIsVideo(file.type.startsWith('video/'));
+    setMediaDimensions({ width: 0, height: 0 });
+    setAspectMode('original');
     setWaveform(createPlaceholderWaveform());
     setCurrentTime(0);
     setIsPlaying(false);
     setPipelineWarning(null);
     decodedAudioRef.current = null;
-    // Generate preview waveform right away
+    if (file.type.startsWith('video/')) {
+      const largeVideo = file.size >= LARGE_VIDEO_BYTES;
+      e.target.value = '';
+      setStatusLog(
+        largeVideo
+          ? `Loaded large video "${file.name}". It will be streamed to the GPU Engine for processing without loading the full video into browser memory.`
+          : `Loaded video "${file.name}".`
+      );
+      return;
+    }
+
+    // Generate preview waveform right away for audio files.
     decodeAudioToMono16k(file, contentType === 'song')
       .then((d) => {
         decodedAudioRef.current = d;
         if (d.duration) setDuration(d.duration);
         if (d.waveform?.length) setWaveform(d.waveform);
       })
-      .catch(() => {});
+      .catch((err) => {
+        setPipelineWarning(`Audio preview could not be decoded: ${err.message}`);
+      });
+    e.target.value = '';
     setStatusLog(
       contentType === 'song'
         ? `Loaded "${file.name}" (Song Mode). Optionally attach LRCLIB lyrics for exact spelling, then click "Sync Song".`
         : `Loaded "${file.name}" (Voiceover Mode). Click "Run Sync" to transcribe directly.`
     );
-    e.target.value = '';
   };
 
   // Re-runs Gemini lyric correction + EN/HI dual-script + Alaap on existing timestamps (no extra Whisper call!)
@@ -1630,7 +1675,8 @@ export default function App() {
 
       // DEFAULT HYBRID PIPELINE: Whisper timestamps + LRCLIB spelling anchor + Gemini EN/HI + RMS Alaap
       let data;
-      if (asrEngine === 'python_engine') {
+      const isLargeVideo = mediaIsVideo && uploadedFile.size >= LARGE_VIDEO_BYTES;
+      if (asrEngine === 'python_engine' || isLargeVideo) {
         setStatusLog(
           contentType === 'song'
             ? 'Python GPU Engine: Vocal Split → stable-ts Forced Alignment → Librosa Alaap...'
@@ -1996,6 +2042,10 @@ export default function App() {
         textCase,
         template: activeTemplateObj,
         depthMaskUrl: activeDepthMaskUrl,
+        width: exportDimensions.width,
+        height: exportDimensions.height,
+        fit: aspectMode === 'original' ? 'contain' : 'cover',
+        filename: `lipisync-${aspectMode.replace(':', 'x')}.webm`,
         onProgress: setExportProgress,
       });
     } catch (err) {
@@ -2010,6 +2060,8 @@ export default function App() {
   const visibleTemplates = templateFilter === 'all'
     ? MEGA_TEMPLATES
     : MEGA_TEMPLATES.filter((t) => t.category === templateFilter);
+  const previewAspectRatio = getAspectRatio(aspectMode, mediaDimensions.width, mediaDimensions.height);
+  const exportDimensions = getExportDimensions(aspectMode, mediaDimensions.width, mediaDimensions.height);
   const visibleSavedKits = templateFilter === 'all' ? savedKits : [];
 
   const filteredLatin = LATIN_FONTS.filter((f) => f.toLowerCase().includes(fontSearch.toLowerCase()));
@@ -2148,6 +2200,12 @@ export default function App() {
         </div>
       </header>
 
+      {isProcessing && (
+        <div className="h-1 w-full bg-fuchsia-950/60 overflow-hidden">
+          <div className="h-full w-1/3 bg-gradient-to-r from-fuchsia-500 via-amber-400 to-indigo-500 animate-[ls-slide_1.2s_ease-in-out_infinite]" />
+        </div>
+      )}
+
       {/* Main 2-Column Workspace */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
         {/* Left: V6 9:16 Reels Preview Stage + Inline Waveform + Nudge Controls */}
@@ -2216,18 +2274,38 @@ export default function App() {
             </div>
           </div>
 
-          {/* 9:16 Phone Preview Frame */}
+          <div className="w-full max-w-[340px] flex items-center justify-between rounded-lg bg-[#12121c] border border-white/10 px-3 py-2">
+            <span className="text-[11px] font-semibold text-zinc-300">Preview / Export Ratio</span>
+            <select
+              value={aspectMode}
+              onChange={(e) => setAspectMode(e.target.value)}
+              className="rounded-md bg-[#1a1a28] border border-white/15 px-2 py-1 text-[11px] text-zinc-200"
+            >
+              {ASPECT_OPTIONS.map((option) => (
+                <option key={option.id} value={option.id}>{option.label}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Responsive Preview Frame */}
           <div
             ref={stageRef}
-            className="relative w-[280px] sm:w-[300px] h-[498px] sm:h-[534px] shrink-0 rounded-[28px] overflow-hidden border border-white/15 shadow-2xl shadow-black/70 bg-gradient-to-b from-[#1e1033] via-[#121120] to-[#08080e] select-none"
+            style={{ aspectRatio: previewAspectRatio, width: 'min(300px, 100%)' }}
+            className="relative shrink-0 rounded-[28px] overflow-hidden border border-white/15 shadow-2xl shadow-black/70 bg-gradient-to-b from-[#1e1033] via-[#121120] to-[#08080e] select-none"
           >
             {mediaUrl && mediaIsVideo && (
               <video
                 ref={mediaRef}
                 src={mediaUrl}
                 playsInline
-                className="absolute inset-0 w-full h-full object-cover"
-                onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 30)}
+                className={`absolute inset-0 w-full h-full ${aspectMode === 'original' ? 'object-contain' : 'object-cover'}`}
+                onLoadedMetadata={(e) => {
+                  setDuration(e.currentTarget.duration || 30);
+                  setMediaDimensions({
+                    width: e.currentTarget.videoWidth || 0,
+                    height: e.currentTarget.videoHeight || 0,
+                  });
+                }}
               />
             )}
             {mediaUrl && !mediaIsVideo && (
@@ -2328,9 +2406,22 @@ export default function App() {
             <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-[#12121c] border border-white/10">
               <button
                 onClick={togglePlay}
+                title={isPlaying ? 'Pause' : 'Play'}
                 className="w-8 h-8 shrink-0 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 transition"
               >
                 {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
+              </button>
+              <button
+                onClick={() => {
+                  seekTo(0);
+                  if (mediaRef.current && mediaUrl && isPlaying) {
+                    mediaRef.current.play().catch(() => {});
+                  }
+                }}
+                title="Start Over (0:00)"
+                className="w-8 h-8 shrink-0 rounded-full bg-[#1a1a28] border border-white/15 text-zinc-200 flex items-center justify-center hover:border-fuchsia-400/60 hover:text-white transition"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
               </button>
               <div
                 onClick={handleScrubWaveform}
@@ -3115,9 +3206,24 @@ export default function App() {
               <button onClick={() => setShowExportModal(false)}><X className="w-4 h-4" /></button>
             </div>
             <div className="space-y-2.5 text-xs">
+              <label className="block rounded-xl bg-[#19192a] border border-white/10 p-3">
+                <span className="block mb-2 text-zinc-300">Output aspect ratio</span>
+                <select
+                  value={aspectMode}
+                  onChange={(e) => setAspectMode(e.target.value)}
+                  className="w-full rounded-lg bg-[#11111c] border border-white/15 px-3 py-2 text-zinc-100"
+                >
+                  {ASPECT_OPTIONS.map((option) => (
+                    <option key={option.id} value={option.id}>{option.label}</option>
+                  ))}
+                </select>
+                <span className="block mt-2 text-[10px] text-zinc-500">
+                  {exportDimensions.width}×{exportDimensions.height} · {aspectMode === 'original' ? 'Preserves source ratio' : 'Crops to selected ratio'}
+                </span>
+              </label>
               <button onClick={handleExportWebM} disabled={exportProgress !== null} className="w-full p-3 rounded-xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 font-bold flex items-center justify-between">
-                <span className="flex items-center gap-2"><Film className="w-4 h-4" /> Export 9:16 Captioned Video (.WebM)</span>
-                <span>{exportProgress !== null ? `${exportProgress}%` : '720×1280'}</span>
+                <span className="flex items-center gap-2"><Film className="w-4 h-4" /> Export Captioned Video (.WebM)</span>
+                <span>{exportProgress !== null ? `${exportProgress}%` : `${exportDimensions.width}×${exportDimensions.height}`}</span>
               </button>
               <button onClick={() => downloadTextFile('lipisync.srt', exportSRT(lines, scriptMode))} className="w-full p-2.5 rounded-xl bg-[#19192a] border border-white/10 hover:border-fuchsia-500/50 flex items-center gap-2">
                 <FileText className="w-4 h-4 text-amber-300" /> Download Subtitles (.SRT — Premiere / CapCut / Filmora)

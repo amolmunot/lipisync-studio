@@ -85,7 +85,9 @@ export function downloadTextFile(filename, content, mime = 'text/plain;charset=u
 export async function exportWebMVideo({
   mediaEl, mediaIsVideo, duration, lines, scriptMode, revealMode,
   alaapVisualEffect, latinFont, devanagariFont, primaryColor, accentColor,
-  boxY, syncOffset, textCase = 'normal', template, depthMaskUrl, onProgress,
+  boxY, syncOffset, textCase = 'normal', template, depthMaskUrl,
+  width = 720, height = 1280, fit = 'cover',
+  filename = 'lipisync-reel.webm', onProgress,
 }) {
   // Start playback while the export button's user activation is still active.
   // Loading a depth mask below may yield to another task and cause browsers to
@@ -106,8 +108,8 @@ export async function exportWebMVideo({
   if (playbackError) throw new Error(`Media playback could not start for export: ${playbackError.message}`);
 
   const canvas = document.createElement('canvas');
-  canvas.width = 720;
-  canvas.height = 1280;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
 
   const stream = canvas.captureStream(30);
@@ -155,18 +157,41 @@ export async function exportWebMVideo({
           const t = mediaEl && !mediaEl.paused ? mediaTime : elapsed;
           const eff = t + (syncOffset || 0);
 
-          const grad = ctx.createLinearGradient(0, 0, 0, 1280);
+          const grad = ctx.createLinearGradient(0, 0, 0, height);
           grad.addColorStop(0, '#1e1033');
           grad.addColorStop(0.5, '#121120');
           grad.addColorStop(1, '#08080e');
           ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, 720, 1280);
+          ctx.fillRect(0, 0, width, height);
 
           if (mediaEl && mediaIsVideo && mediaEl.readyState >= 2) {
-            ctx.drawImage(mediaEl, 0, 0, 720, 1280);
+            const sourceWidth = mediaEl.videoWidth || width;
+            const sourceHeight = mediaEl.videoHeight || height;
+            const sourceRatio = sourceWidth / sourceHeight;
+            const canvasRatio = width / height;
+            let drawWidth = width;
+            let drawHeight = height;
+            let drawX = 0;
+            let drawY = 0;
+            if (fit === 'contain') {
+              if (sourceRatio > canvasRatio) {
+                drawHeight = width / sourceRatio;
+                drawY = (height - drawHeight) / 2;
+              } else {
+                drawWidth = height * sourceRatio;
+                drawX = (width - drawWidth) / 2;
+              }
+            } else if (sourceRatio > canvasRatio) {
+              drawWidth = height * sourceRatio;
+              drawX = (width - drawWidth) / 2;
+            } else {
+              drawHeight = width / sourceRatio;
+              drawY = (height - drawHeight) / 2;
+            }
+            ctx.drawImage(mediaEl, drawX, drawY, drawWidth, drawHeight);
           }
 
-          paintStageOverlayOnCanvas(ctx, 720, 1280, template?.hudOverlay, t);
+          paintStageOverlayOnCanvas(ctx, width, height, template?.hudOverlay, t);
 
           const lineIdx = lines.findIndex((l) => eff >= l.start && eff <= (l.display_end || l.end));
           if (
@@ -179,7 +204,7 @@ export async function exportWebMVideo({
           lastLineIdx = lineIdx;
           const line = lineIdx >= 0 ? lines[lineIdx] : null;
           if (line) {
-            const yPos = (boxY / 100) * 1280;
+            const yPos = (boxY / 100) * height;
             const tokens = line.words
               .map((word, index) => ({ word, index }))
               .filter(({ word: w }) => {
@@ -203,9 +228,9 @@ export async function exportWebMVideo({
             const text = tokens.map((token) => token.text).join(' ');
             const isDeva = DEVA_RX.test(text);
             paintStyledCaptionBoxOnCanvas(ctx, {
-              W: 720,
-              H: 1280,
-              cx: 360,
+              W: width,
+              H: height,
+              cx: width / 2,
               cy: yPos,
               tokens,
               template,
@@ -217,8 +242,8 @@ export async function exportWebMVideo({
             });
           }
 
-          if (depthMaskImage) ctx.drawImage(depthMaskImage, 0, 0, 720, 1280);
-          if (performance.now() < flashUntil) paintVenetianFlashOnCanvas(ctx, 720, 1280);
+          if (depthMaskImage) ctx.drawImage(depthMaskImage, 0, 0, width, height);
+          if (performance.now() < flashUntil) paintVenetianFlashOnCanvas(ctx, width, height);
 
           onProgress?.(Math.min(99, Math.round((t / totalSec) * 100)));
           if (t >= totalSec || (mediaEl && mediaEl.ended) || elapsed >= totalSec + 3) resolve();
@@ -233,7 +258,7 @@ export async function exportWebMVideo({
     recorder.stop();
     const blob = await done;
     onProgress?.(100);
-    downloadBlob('lipisync-reel.webm', blob);
+    downloadBlob(filename, blob);
   } finally {
     if (rafId !== null) cancelAnimationFrame(rafId);
     if (recordingStarted && recorder.state !== 'inactive') recorder.stop();
