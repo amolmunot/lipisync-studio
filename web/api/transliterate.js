@@ -1,31 +1,48 @@
-// Secure Vercel Serverless Proxy for Gemini Dual-Script + Strict Alaap Stylizer
-// Keeps GEMINI_API_KEY private on the server so you can share your public site safely!
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({ error: 'Server GEMINI_API_KEY is not configured.' });
+  const endpoint = (process.env.TRANSLIT_API_URL || '').trim();
+  if (!endpoint) {
+    return res.status(503).json({
+      error: 'TRANSLIT_API_URL not configured in Vercel environment variables.',
+    });
   }
 
-  try {
-    const { contents, model = 'gemini-2.5-flash', responseMimeType = 'application/json' } = req.body || {};
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const { words = [], lang = 'hi' } = req.body || {};
+  if (!Array.isArray(words) || words.length === 0) {
+    return res.status(200).json({ results: {}, count: 0 });
+  }
 
-    const upstream = await fetch(url, {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (process.env.TRANSLIT_SECRET) {
+      headers.Authorization = `Bearer ${process.env.TRANSLIT_SECRET}`;
+    }
+
+    const upstream = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents,
-        generationConfig: { responseMimeType, temperature: 0.2 },
-      }),
+      headers,
+      body: JSON.stringify({ words: words.slice(0, 600), lang }),
+      signal: controller.signal,
     });
 
-    const data = await upstream.json();
-    return res.status(upstream.status).json(data);
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({
+        error: data?.detail || data?.error || `IndicXlit HTTP ${upstream.status}`,
+      });
+    }
+    return res.status(200).json(data);
   } catch (err) {
-    return res.status(500).json({ error: String(err) });
+    return res.status(502).json({
+      error: err?.message || 'IndicXlit Modal endpoint unreachable',
+    });
+  } finally {
+    clearTimeout(timer);
   }
 }

@@ -36,7 +36,9 @@ import {
 const GROQ_KEY_STORAGE = 'lipisync_groq_api_key';
 const GEMINI_KEY_STORAGE = 'lipisync_gemini_api_key';
 const GEMINI_MODEL_STORAGE = 'lipisync_gemini_model';
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const LLM_PROVIDER_URL_STORAGE = 'lipisync_llm_provider_url';
+const TRANSLIT_MODE_STORAGE = 'lipisync_translit_mode';
+const DEFAULT_LLM_MODEL = 'qwen/qwen3.8-27b';
 const LARGE_VIDEO_BYTES = 200 * 1024 * 1024;
 const ASPECT_OPTIONS = [
   { id: 'original', label: 'Original', ratio: null },
@@ -614,6 +616,31 @@ function groupWhisperWordsToLines(rawWords, rawSegments, mono16k = null, sampleR
   }
   if (current.length > 0) buckets.push(current);
 
+  // A segment boundary can leave one short word as a separate caption line.
+  // Merge that orphan into the previous phrase when it is temporally contiguous.
+  for (let i = 1; i < buckets.length; i++) {
+    const prev = buckets[i - 1];
+    const short = buckets[i];
+    const next = buckets[i + 1];
+    if (short.length > 2 && i !== buckets.length - 1) continue;
+
+    const prevEnd = prev[prev.length - 1].end;
+    const shortStart = short[0].start;
+    const shortEnd = short[short.length - 1].end;
+    const nextStart = next?.[0]?.start ?? Infinity;
+    const isTrailingContiguous =
+      i === buckets.length - 1 && shortStart <= prevEnd + 0.25;
+    const isContiguous =
+      shortStart <= prevEnd + 0.25 &&
+      (!next || nextStart <= shortEnd + 0.25);
+
+    if (isTrailingContiguous || (short.length <= 2 && isContiguous)) {
+      prev.push(...short);
+      buckets.splice(i, 1);
+      i--;
+    }
+  }
+
   return buckets.map((words, lIdx) => {
     const start = words[0].start;
     const end = words[words.length - 1].end;
@@ -737,17 +764,21 @@ function applyClientAlaapExtension(lines, mono16k, sampleRate = 16000) {
   return { lines: updated, alaapCount };
 }
 
-async function callGeminiProxy(payload, geminiKey, model = DEFAULT_GEMINI_MODEL) {
-  const chosenModel = (model || DEFAULT_GEMINI_MODEL).trim();
+async function callGeminiProxy(payload, geminiKey, model = DEFAULT_LLM_MODEL, providerUrl = '') {
+  const chosenModel = (model || DEFAULT_LLM_MODEL).trim();
   const headers = { 'Content-Type': 'application/json' };
-  if (geminiKey?.trim()) headers['x-gemini-key'] = geminiKey.trim();
+  if (geminiKey?.trim()) headers['x-llm-key'] = geminiKey.trim();
 
   let resp = null;
   try {
     resp = await fetch('/api/gemini', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ model: chosenModel, payload }),
+      body: JSON.stringify({
+        model: chosenModel,
+        provider_url: providerUrl?.trim() || '',
+        payload,
+      }),
     });
   } catch {
     resp = null;
@@ -762,7 +793,12 @@ async function callGeminiProxy(payload, geminiKey, model = DEFAULT_GEMINI_MODEL)
   }
 
   // Local Vite / missing-proxy fallback when user enters a Gemini key directly
-  if ((!resp || resp.status === 404 || !proxyIsJson) && geminiKey?.trim()) {
+  if (
+    (!resp || resp.status === 404 || !proxyIsJson) &&
+    geminiKey?.trim() &&
+    !providerUrl?.trim() &&
+    chosenModel.toLowerCase().startsWith('gemini-')
+  ) {
     const direct = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosenModel)}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
       {
@@ -788,86 +824,199 @@ async function callGeminiProxy(payload, geminiKey, model = DEFAULT_GEMINI_MODEL)
   throw new Error(errBody?.error?.message || errBody?.error || `Gemini HTTP ${resp.status}`);
 }
 
+function parseLlmItems(rawText) {
+  const cleanText = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  try {
+    const parsed = JSON.parse(cleanText);
+    return Array.isArray(parsed) ? parsed : parsed?.items;
+  } catch (originalError) {
+    const items = [];
+    const starts = [];
+    let inString = false;
+    let escaped = false;
+
+    for (let i = 0; i < cleanText.length; i++) {
+      const char = cleanText[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (char === '\\') escaped = true;
+        else if (char === '"') inString = false;
+        continue;
+      }
+      if (char === '"') {
+        inString = true;
+        continue;
+      }
+      if (char === '{') {
+        starts.push(i);
+      } else if (char === '}' && starts.length) {
+        const start = starts.pop();
+        if (start >= 0) {
+          try {
+            const item = JSON.parse(cleanText.slice(start, i + 1));
+            if (Number.isInteger(item.i)) items.push(item);
+          } catch {
+            // Ignore incomplete objects while recovering complete items.
+          }
+        }
+      }
+    }
+
+    if (items.length) return items;
+    throw originalError;
+  }
+}
+
+function isValidLatinText(text) {
+  return /^[A-Za-z][A-Za-z0-9'’.—-]*(?: [A-Za-z0-9'’.—-]+)*$/.test(String(text || '').trim());
+}
+
+function normalizeRomanText(text) {
+  return String(text || '').toLowerCase().replace(/[^a-z]/g, '');
+}
+
+function isRomanClose(candidate, baseline) {
+  const a = normalizeRomanText(candidate);
+  const b = normalizeRomanText(baseline);
+  if (!a || !b) return false;
+  if (a === b) return true;
+
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let previous = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const saved = row[j];
+      row[j] = Math.min(
+        row[j] + 1,
+        row[j - 1] + 1,
+        previous + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+      previous = saved;
+    }
+  }
+
+  const distance = row[b.length];
+  const threshold = Math.max(1, Math.floor(Math.max(a.length, b.length) * 0.35));
+  return distance <= threshold;
+}
+
 // Aligns Whisper words to official LRCLIB lyrics AND produces genuine EN (Roman) + HI (Devanagari)
 async function alignAndTransliterateWithGemini({
-  lines, syncedLrc, plainLyrics, totalDuration, geminiKey, geminiModel, isSong, onProgress,
+  lines, syncedLrc, plainLyrics, totalDuration, geminiKey, geminiModel,
+  llmProviderUrl = '', translitMode = 'llm', isSong, onProgress,
 }) {
   if (!lines.length) return { lines, warning: null, alignedCount: 0 };
 
-  // Group lines into batches of ~6 lines (~30–40 words) so phrases never break mid-line
-  const batches = [];
-  let cur = [];
-  let wordCount = 0;
-  for (const line of lines) {
-    const len = line.words.length;
-    if (cur.length > 0 && (cur.length >= 6 || wordCount + len > 42)) {
-      batches.push(cur);
-      cur = [];
-      wordCount = 0;
+  const normalizedLines = lines.map((line) => ({
+    ...line,
+    words: (line.words || []).map((word) => {
+      const raw = String(word.raw || word.text || word.hi || word.en || '').trim();
+      return {
+        ...word,
+        raw,
+        en: word.en || (!DEVA_RX.test(raw) ? raw : romanizeDevanagariWord(raw)),
+        hi: word.hi || raw,
+      };
+    }),
+  }));
+
+  const useIndicXlit = translitMode === 'indicxlit' || translitMode === 'hybrid';
+  const useLlm = translitMode === 'llm' || translitMode === 'hybrid';
+
+  // 1) Collect all unique words for IndicXlit CTranslate2 (1 call, 0 LLM tokens)
+  const allWords = normalizedLines.flatMap((l) => l.words || []);
+  const uniqueTokens = Array.from(
+    new Set(allWords.map((w) => String(w.raw || w.hi || w.en || '').trim()).filter(Boolean))
+  );
+
+  let xlitMap = {};
+  let xlitWarning = null;
+  if (useIndicXlit && uniqueTokens.length > 0) {
+    onProgress?.(`Transliterating ${uniqueTokens.length} unique words with IndicXlit...`);
+    try {
+      const trResp = await fetch('/api/transliterate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ words: uniqueTokens, lang: 'hi' }),
+      });
+      if (trResp.ok) {
+        const trData = await trResp.json();
+        xlitMap = trData?.results || {};
+      } else {
+        const errBody = await trResp.json().catch(() => ({}));
+        xlitWarning = errBody?.error || `IndicXlit HTTP ${trResp.status}`;
+      }
+    } catch (err) {
+      xlitWarning = err?.message || 'IndicXlit endpoint unreachable';
     }
-    cur.push(line);
-    wordCount += len;
   }
-  if (cur.length > 0) batches.push(cur);
 
-  const mapping = new Map();
-  let lastError = null;
+  // 2) Apply IndicXlit output + deterministic duration-based emphasis scale
+  let updatedLines = normalizedLines.map((l) => ({
+    ...l,
+    words: (l.words || []).map((w) => {
+      const key = String(w.raw || w.hi || w.en || '').trim();
+      const pair = xlitMap[key];
+      const finalHi = pair?.hi || (DEVA_RX.test(key) ? key : w.hi || key);
+      const finalEn =
+        pair?.en && !DEVA_RX.test(pair.en)
+          ? pair.en
+          : !DEVA_RX.test(w.en || '') && w.en
+            ? w.en
+            : romanizeDevanagariWord(finalHi || key);
+      const dur = Math.max(0, (Number(w.end) || 0) - (Number(w.start) || 0));
+      const scale = w.is_alaap ? 1.24 : dur >= 0.7 ? 1.16 : dur >= 0.45 ? 1.08 : 1.0;
+
+      return {
+        ...w,
+        raw: w.raw || key,
+        en: finalEn || w.en,
+        hi: finalHi || w.hi,
+        scale,
+      };
+    }),
+  }));
+
+  // 3) Single LLM call for the entire song: LRCLIB alignment + clean EN/HI script-mix tags
+  const flatWords = updatedLines.flatMap((l) => l.words || []);
   let alignedCount = 0;
+  let llmWarning = null;
 
-  for (let b = 0; b < batches.length; b++) {
-    const batchLines = batches[b];
-    const batchWords = batchLines.flatMap((l) => l.words);
-    if (!batchWords.length) continue;
+  if (useLlm && flatWords.length > 0) {
+    const compact = flatWords.map((w, i) => ({
+      i,
+      en: w.en,
+      hi: w.hi,
+      before: flatWords[i - 1]?.en || '',
+      after: flatWords[i + 1]?.en || '',
+    }));
 
-    const t0 = batchLines[0].start;
-    const t1 = batchLines[batchLines.length - 1].end;
     const officialSnippet = isSong
-      ? getLyricsWindowForTime(syncedLrc, plainLyrics, t0, t1, totalDuration, 900, 12)
+      ? getLyricsWindowForTime(syncedLrc, plainLyrics, 0, totalDuration || 300, totalDuration || 300, 2200, 0)
       : '';
 
     onProgress?.(
       officialSnippet
-        ? `Gemini lyric anchor + EN/हिंदी script sync (${b + 1}/${batches.length})...`
-        : `Gemini dual-script EN/हिंदी transliteration (${b + 1}/${batches.length})...`
+        ? 'Aligning lyrics with LRCLIB & tagging script mix (1 single LLM call)...'
+        : 'Polishing Hinglish/Hindi mixing tags (1 single LLM call)...'
     );
 
-    const compact = batchWords.map((w, idx) => ({
-      i: idx,
-      w: w.raw || w.hi || w.en,
-      t: Number(w.start.toFixed(1)),
-    }));
-
-    const instruction = officialSnippet
-      ? `You are aligning ASR song captions to OFFICIAL lyrics so timestamps stay exact while spellings are corrected.
-OFFICIAL LYRICS WINDOW (may differ by a few seconds from audio):
-"""
-${officialSnippet}
-"""
-ASR TIMED WORDS (${compact.length} items):
+    const instruction = `${officialSnippet ? `OFFICIAL LYRICS REFERENCE:\n${officialSnippet}\n\n` : ''}Refine these ${compact.length} song/speech words for Instagram Reels dual-script captions.
+INPUT:
 ${JSON.stringify(compact)}
 
-TASK:
-1. Return a JSON array with EXACTLY ${compact.length} objects matching each input index "i" (0 to ${compact.length - 1}).
-2. If an ASR word is misheard/hallucinated (e.g. "जीनियस" for "Jaanu", "Jannat kuchh" for "Chal na kuch"), replace it with the matching sung word from OFFICIAL LYRICS while preserving the exact slot/count.
-3. For EVERY item provide:
-   - "en": natural Romanized Hinglish or English using ONLY Latin letters (A-Z). NEVER put Devanagari in "en".
-   - "hi": natural Hindi Devanagari script (use phonetic Devanagari for English words, e.g. "okay" -> "ओके").
-   - "s": "hi" or "en" for stylish Instagram Hinglish+Hindi mixing (poetic/emotional/core Hindi words -> "hi", casual setup/English words -> "en").
-   - "scale": number between 1.0 and 1.38 (1.0 normal, 1.25-1.38 for 1-2 hero emotional words per phrase).
-4. Do NOT add "..." ellipses. Return ONLY the raw JSON array: [{"i":0,"en":"...","hi":"...","s":"en","scale":1.0}]`
-      : `Convert each spoken word into BOTH natural Romanized Hinglish/English AND Hindi Devanagari.
-INPUT (${compact.length} items):
-${JSON.stringify(compact)}
-
-TASK:
-1. Return a JSON array with EXACTLY ${compact.length} objects matching each input index "i" (0 to ${compact.length - 1}).
-2. Do NOT drop words, merge words, or add "..." ellipses.
-3. For EVERY item provide:
-   - "en": natural Romanized Hinglish or English using ONLY Latin letters (A-Z). NEVER put Devanagari in "en".
-   - "hi": natural Hindi Devanagari script (phonetic Devanagari if the word is English).
-   - "s": "hi" or "en" for clean Hinglish+Hindi mixing.
-   - "scale": 1.0 normal, up to 1.32 for standout emotional words.
-Return ONLY the raw JSON array: [{"i":0,"en":"...","hi":"...","s":"en","scale":1.0}]`;
+RULES:
+1. Return a valid JSON object with key "items": an array of EXACTLY ${compact.length} objects matching each input index "i" (0 to ${compact.length - 1}).
+2. ${officialSnippet ? 'Fix obvious Whisper misspellings using the OFFICIAL LYRICS REFERENCE without dropping, merging, or reordering words.' : 'Use neighboring "before" and "after" words to fix obvious Whisper acoustic hallucinations. Preserve the exact word count and order.'}
+3. For every item provide:
+   - "i": exact input index
+   - "en": natural Romanized Hinglish or English (Latin A-Z only, NO Devanagari)
+   - "hi": natural Hindi Devanagari script
+   - "s": "hi" or "en" (pick "en" for English words and alternating Hinglish contrast, "hi" for core poetic Hindi words)
+4. Romanize each Hindi "hi" value using standard Hindi transliteration. Do not turn Hindi into an English word or add extra letters (for example "दिल" -> "dil", not "dill").
+5. Keep "hi" unchanged unless the OFFICIAL LYRICS REFERENCE proves a spelling correction. Never return "???" or placeholders.
+Return ONLY the JSON object: {"items":[{"i":0,"en":"...","hi":"...","s":"en"}]}`;
 
     try {
       let rawText = await callGeminiProxy(
@@ -876,62 +1025,65 @@ Return ONLY the raw JSON array: [{"i":0,"en":"...","hi":"...","s":"en","scale":1
           generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
         },
         geminiKey,
-        geminiModel
+        geminiModel,
+        llmProviderUrl
       );
-      rawText = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-      const parsed = JSON.parse(rawText);
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          const target = batchWords[item.i];
+      const items = parseLlmItems(rawText);
+
+      if (Array.isArray(items)) {
+        const hitMap = new Map();
+        for (const item of items) {
+          const target = flatWords[item.i];
           if (target) {
-            mapping.set(target.id, item);
+            hitMap.set(target.id, item);
             alignedCount++;
           }
         }
+        updatedLines = updatedLines.map((l) => ({
+          ...l,
+          words: l.words.map((w) => {
+            const hit = hitMap.get(w.id);
+            if (!hit) return w;
+            const enRaw = String(hit.en || '').trim();
+            const hiRaw = String(hit.hi || '').trim();
+            const allowOfficialCorrection = Boolean(officialSnippet);
+            const finalHi =
+              allowOfficialCorrection && DEVA_RX.test(hiRaw) && !/[?]/.test(hiRaw)
+                ? hiRaw
+                : w.hi;
+            const finalEn =
+              isValidLatinText(enRaw) &&
+              (allowOfficialCorrection || isRomanClose(enRaw, w.en))
+                ? enRaw
+                : w.en;
+            return {
+              ...w,
+              en: finalEn || w.en,
+              hi: finalHi || w.hi,
+              script: hit.s === 'hi' || hit.s === 'en' ? hit.s : w.script,
+            };
+          }),
+        }));
       }
     } catch (err) {
-      lastError = err.message || 'Gemini call failed';
-      // Abort remaining batches immediately on key/404/quota errors
-      if (/401|403|404|key|not found|quota/i.test(lastError)) break;
+      llmWarning = err?.message || 'LLM polish skipped';
     }
   }
 
-  let updatedLines = lines.map((l) => ({
-    ...l,
-    words: l.words.map((w) => {
-      const hit = mapping.get(w.id);
-      if (!hit) return w;
-      const enRaw = String(hit.en || '').trim();
-      const hiRaw = String(hit.hi || '').trim();
-      const finalHi = hiRaw || w.hi || w.raw;
-      const finalEn = enRaw && !DEVA_RX.test(enRaw)
-        ? enRaw
-        : romanizeDevanagariWord(finalHi || w.en);
-      return {
-        ...w,
-        raw: w.raw || w.en,
-        en: finalEn || w.en,
-        hi: finalHi || w.hi,
-        script: hit.s === 'hi' || hit.s === 'en' ? hit.s : w.script,
-        scale: Number.isFinite(Number(hit.scale))
-          ? Math.max(0.85, Math.min(1.45, Number(hit.scale)))
-          : (w.scale || 1),
-      };
-    }),
-  }));
-
-  let warning = null;
-  if (lastError) {
+  if (xlitWarning && llmWarning) {
     const fb = applyRomanFallbackToLines(updatedLines);
     updatedLines = fb.lines;
-    warning = `Gemini alignment/dual-script skipped (${lastError}).${fb.changed ? ' Applied basic phonetic Roman fallback so mixing stays active.' : ''} Add GEMINI_API_KEY in Vercel or Engine Settings for accurate LRCLIB lyric fixing & EN+हिंदी mixing.`;
-  } else if (mapping.size === 0) {
-    const fb = applyRomanFallbackToLines(updatedLines);
-    updatedLines = fb.lines;
-    warning = 'Gemini returned no dual-script mappings. Applied basic phonetic Roman fallback.';
   }
 
-  return { lines: updatedLines, warning, alignedCount };
+  const warnings = [];
+  if (xlitWarning) warnings.push(`IndicXlit skipped (${xlitWarning})`);
+  if (llmWarning) warnings.push(`LLM polish skipped (${llmWarning})`);
+
+  return {
+    lines: updatedLines,
+    warning: warnings.length ? `${warnings.join(' · ')}. Kept best available dual-script output.` : null,
+    alignedCount: alignedCount || Object.keys(xlitMap).length,
+  };
 }
 
 async function generateVibeViaGeminiProxy(vibePrompt, sampleLyrics, geminiKey, geminiModel) {
@@ -975,7 +1127,7 @@ Return ONLY valid JSON with these exact keys and allowed IDs:
 
 async function transcribeWithGroqHybrid({
   file, groqKey, geminiKey, geminiModel, groqModel, languageHint,
-  contentType, syncedLrc, referenceLyrics, onProgress,
+  contentType, syncedLrc, referenceLyrics, translitMode, llmProviderUrl, onProgress,
 }) {
   const isSong = contentType === 'song';
   onProgress?.(
@@ -989,6 +1141,7 @@ async function transcribeWithGroqHybrid({
   const isoLang = mapLanguageToIso(languageHint);
   const allWords = [];
   const allSegments = [];
+  const asrProviders = [];
   let prevChunkTail = '';
 
   for (let i = 0; i < chunks.length; i++) {
@@ -1050,7 +1203,10 @@ async function transcribeWithGroqHybrid({
         const errBody = await directResp.json().catch(() => ({}));
         throw new Error(errBody?.error?.message || `Groq HTTP ${directResp.status}`);
       }
+
+      if (data?._provider) asrProviders.push(data._provider);
       data = await directResp.json();
+      data._provider = `groq:${groqModel}`;
     } else if (!proxyResp || proxyResp.status === 404 || !proxyIsJson) {
       throw new Error(
         'Server proxy /api/transcribe not found — deploy on Vercel with GROQ_API_KEY, or enter your Groq API key in Engine Settings.'
@@ -1094,6 +1250,8 @@ async function transcribeWithGroqHybrid({
       totalDuration: decoded.duration,
       geminiKey,
       geminiModel,
+      llmProviderUrl,
+      translitMode,
       isSong,
       onProgress,
     });
@@ -1116,7 +1274,11 @@ async function transcribeWithGroqHybrid({
     mono16k: decoded.mono16k,
     sampleRate: decoded.sampleRate,
     warning,
-    pipeline: { alaap_words_detected: alaapCount, total_words: allWords.length },
+    pipeline: {
+      alaap_words_detected: alaapCount,
+      total_words: allWords.length,
+      asr_providers: Array.from(new Set(asrProviders)),
+    },
   };
 }
 
@@ -1309,6 +1471,7 @@ export default function App() {
   const [lines, setLines] = useState(DEMO_OKE_JAANU.lines);
   const [waveform, setWaveform] = useState(createPlaceholderWaveform);
   const [mediaUrl, setMediaUrl] = useState(null);
+  const [engineAudioUrl, setEngineAudioUrl] = useState(null);
   const [mediaName, setMediaName] = useState('Oke Jaanu Alaap Demo');
   const [mediaIsVideo, setMediaIsVideo] = useState(false);
   const [mediaDimensions, setMediaDimensions] = useState({ width: 0, height: 0 });
@@ -1381,6 +1544,7 @@ export default function App() {
   const contentRef = useRef(null);
   const captionBoxRef = useRef(null);
   const mediaRef = useRef(null);
+  const engineAudioRef = useRef(null);
   const depthMaskInputRef = useRef(null);
   const [depthMaskUrl, setDepthMaskUrl] = useState(null);
   const decodedAudioRef = useRef(null); // caches decoded mono16k for re-running Alaap detection
@@ -1397,8 +1561,15 @@ export default function App() {
     try { return localStorage.getItem(GEMINI_KEY_STORAGE) || ''; } catch { return ''; }
   });
   const [geminiModel, setGeminiModel] = useState(() => {
-    try { return localStorage.getItem(GEMINI_MODEL_STORAGE) || DEFAULT_GEMINI_MODEL; } catch { return DEFAULT_GEMINI_MODEL; }
+    try { return localStorage.getItem(GEMINI_MODEL_STORAGE) || DEFAULT_LLM_MODEL; } catch { return DEFAULT_LLM_MODEL; }
   });
+  const [llmProviderUrl, setLlmProviderUrl] = useState(() => {
+    try { return localStorage.getItem(LLM_PROVIDER_URL_STORAGE) || ''; } catch { return ''; }
+  });
+  const [translitMode, setTranslitMode] = useState(() => {
+    try { return localStorage.getItem(TRANSLIT_MODE_STORAGE) || 'llm'; } catch { return 'llm'; }
+  });
+  const [modelSettingsTab, setModelSettingsTab] = useState('asr');
   const [groqModel, setGroqModel] = useState('whisper-large-v3');
   const [contentType, setContentType] = useState('song'); // 'song' | 'voiceover'
   const [languageHint, setLanguageHint] = useState('auto');
@@ -1430,6 +1601,15 @@ export default function App() {
   useEffect(() => {
     loadMegaFonts();
   }, []);
+
+  useEffect(() => {
+    if (!showExportModal) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [showExportModal]);
 
   useEffect(() => {
     loadGoogleFont(latinFont);
@@ -1490,9 +1670,16 @@ export default function App() {
     if (mediaRef.current && mediaUrl) {
       if (isPlaying) {
         mediaRef.current.pause();
+        engineAudioRef.current?.pause();
         setIsPlaying(false);
       } else {
-        mediaRef.current.play()
+        const nativeStream = mediaRef.current.captureStream?.() || mediaRef.current.mozCaptureStream?.();
+        const nativeHasAudio = nativeStream?.getAudioTracks().length > 0;
+        const fallbackAudio = engineAudioRef.current && !nativeHasAudio;
+        Promise.all([
+          mediaRef.current.play(),
+          fallbackAudio ? engineAudioRef.current.play() : Promise.resolve(),
+        ])
           .then(() => setIsPlaying(true))
           .catch((err) => {
             setIsPlaying(false);
@@ -1508,6 +1695,7 @@ export default function App() {
     const clamped = Math.max(0, Math.min(duration || 1, timeSec));
     setCurrentTime(clamped);
     if (mediaRef.current) mediaRef.current.currentTime = clamped;
+    if (engineAudioRef.current) engineAudioRef.current.currentTime = clamped;
   };
 
   const handleScrubWaveform = (e) => {
@@ -1578,6 +1766,7 @@ export default function App() {
 
   const loadDemo = () => {
     setMediaUrl(null);
+    setEngineAudioUrl(null);
     setUploadedFile(null);
     setMediaName('Oke Jaanu Alaap Demo');
     setMediaIsVideo(false);
@@ -1597,6 +1786,7 @@ export default function App() {
     const url = URL.createObjectURL(file);
     setUploadedFile(file);
     setMediaUrl(url);
+    setEngineAudioUrl(null);
     setMediaName(file.name);
     setMediaIsVideo(file.type.startsWith('video/'));
     setMediaDimensions({ width: 0, height: 0 });
@@ -1650,6 +1840,8 @@ export default function App() {
         totalDuration: duration,
         geminiKey,
         geminiModel,
+        llmProviderUrl,
+        translitMode,
         isSong,
         onProgress: (msg) => {
           setStatusLog(msg);
@@ -1715,6 +1907,8 @@ export default function App() {
           totalDuration: decoded.duration,
           geminiKey,
           geminiModel,
+          llmProviderUrl,
+          translitMode,
           isSong: true,
           onProgress: (msg) => {
             setStatusLog(msg);
@@ -1746,7 +1940,31 @@ export default function App() {
           referenceLyrics: contentType === 'song' ? stripLrcTimestamps(syncedLrc || referenceLyrics) : '',
           geminiKey,
           geminiModel,
+          skipEnrichment: true,
         });
+        if (data.lines?.length) {
+          const res = await alignAndTransliterateWithGemini({
+            lines: data.lines,
+            syncedLrc: contentType === 'song' ? syncedLrc : '',
+            plainLyrics: contentType === 'song' ? referenceLyrics : '',
+            totalDuration: data.duration,
+            geminiKey,
+            geminiModel,
+            llmProviderUrl,
+            translitMode,
+            isSong: contentType === 'song',
+            onProgress: (msg) => {
+              setStatusLog(msg);
+              setProcessingProgress((value) => Math.min(92, (value ?? 8) + 6));
+            },
+          });
+          data.lines = res.lines;
+          data.warning = res.warning;
+          data.pipeline = {
+            ...(data.pipeline || {}),
+            transliteration_mode: translitMode,
+          };
+        }
       } else {
         data = await transcribeWithGroqHybrid({
           file: uploadedFile,
@@ -1758,6 +1976,8 @@ export default function App() {
           contentType,
           syncedLrc: contentType === 'song' ? syncedLrc : '',
           referenceLyrics: contentType === 'song' ? referenceLyrics : '',
+          translitMode,
+          llmProviderUrl,
           onProgress: (msg) => {
             setStatusLog(msg);
             setProcessingProgress((value) => Math.min(92, (value ?? 8) + 6));
@@ -1774,6 +1994,9 @@ export default function App() {
       }
 
       setLines(data.lines || []);
+      if (data.audio_base64) {
+        setEngineAudioUrl(`data:audio/wav;base64,${data.audio_base64}`);
+      }
       setProcessingProgress(82);
       if (data.duration) setDuration(data.duration);
       if (data.waveform?.length) setWaveform(data.waveform);
@@ -1781,7 +2004,7 @@ export default function App() {
 
       setStatusLog(
         contentType === 'song'
-          ? `Synced ${data.lines?.length || 0} lines • ${data.pipeline?.alaap_words_detected || 0} Alaap holds${attachedTrackName ? ' • LRCLIB anchored' : ''}`
+          ? `Synced ${data.lines?.length || 0} lines • ${data.pipeline?.alaap_words_detected || 0} Alaap holds${data.pipeline?.asr_providers?.length ? ` • ASR: ${data.pipeline.asr_providers.join(', ')}` : ''}${attachedTrackName ? ' • LRCLIB anchored' : ''}`
           : `Voiceover synced: ${data.lines?.length || 0} lines (${data.pipeline?.total_words || 0} words).`
       );
     } catch (err) {
@@ -2275,7 +2498,7 @@ export default function App() {
               </span>
             </h1>
             <p className="text-[11px] text-zinc-400 truncate max-w-[300px] sm:max-w-[420px]">
-              {mediaName} • Hybrid Whisper + LRCLIB + Alaap
+              {mediaName} • ASR: {asrEngine === 'python_engine' ? 'Python GPU' : 'Groq Whisper'} • Transliteration: {translitMode === 'indicxlit' ? 'IndicXlit' : translitMode === 'hybrid' ? 'Hybrid' : 'LLM'}
             </p>
           </div>
         </div>
@@ -2483,6 +2706,14 @@ export default function App() {
                 ref={mediaRef}
                 src={mediaUrl}
                 onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 30)}
+              />
+            )}
+            {engineAudioUrl && (
+              <audio
+                ref={engineAudioRef}
+                src={engineAudioUrl}
+                preload="auto"
+                className="hidden"
               />
             )}
 
@@ -3430,11 +3661,24 @@ export default function App() {
 
       {/* Pro Export Modal */}
       {showExportModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[#11111c] border border-white/15 p-5 space-y-4">
-            <div className="flex items-center justify-between">
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowExportModal(false)}
+        >
+          <div
+            className="w-full max-w-md max-h-[calc(100vh-2rem)] overflow-y-auto overscroll-contain rounded-2xl bg-[#11111c] border border-white/15 p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 flex items-center justify-between bg-[#11111c]/95 py-2 backdrop-blur">
               <h2 className="text-sm font-bold">Pro Export Studio</h2>
-              <button onClick={() => setShowExportModal(false)}><X className="w-4 h-4" /></button>
+              <button
+                type="button"
+                onClick={() => setShowExportModal(false)}
+                className="rounded-lg border border-white/15 bg-[#19192a] p-2 text-zinc-300 hover:border-fuchsia-400 hover:text-white"
+                aria-label="Close export panel"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
             <div className="space-y-2.5 text-xs">
               <label className="block rounded-xl bg-[#19192a] border border-white/10 p-3">
@@ -3549,104 +3793,174 @@ export default function App() {
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl bg-[#11111c] border border-white/15 p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold">Precision Audio Engine Settings</h2>
+              <h2 className="text-sm font-bold">Model Selection Panel</h2>
               <button onClick={() => setShowEngineModal(false)}><X className="w-4 h-4" /></button>
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => setModelSettingsTab('asr')}
+                className={`p-2 rounded-lg border text-xs font-bold ${modelSettingsTab === 'asr' ? 'border-fuchsia-500 bg-fuchsia-500/20 text-fuchsia-100' : 'border-white/10 bg-[#0a0a12] text-zinc-400'}`}
+              >
+                ASR / Transcription
+              </button>
+              <button
+                onClick={() => setModelSettingsTab('translit')}
+                className={`p-2 rounded-lg border text-xs font-bold ${modelSettingsTab === 'translit' ? 'border-fuchsia-500 bg-fuchsia-500/20 text-fuchsia-100' : 'border-white/10 bg-[#0a0a12] text-zinc-400'}`}
+              >
+                Transliteration
+              </button>
+            </div>
             <div className="space-y-3 text-xs">
-              <div>
-                <label className="text-zinc-400 block mb-1">Active Speech Recognition Engine</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    onClick={() => setAsrEngine('python_engine')}
-                    className={`p-2 rounded-lg border font-semibold ${asrEngine === 'python_engine' ? 'border-fuchsia-500 bg-fuchsia-500/20' : 'border-white/10 bg-[#0a0a12]'}`}
-                  >
-                    Python GPU Engine
-                  </button>
-                  <button
-                    onClick={() => setAsrEngine('groq_whisper')}
-                    className={`p-2 rounded-lg border font-semibold ${asrEngine === 'groq_whisper' ? 'border-fuchsia-500 bg-fuchsia-500/20' : 'border-white/10 bg-[#0a0a12]'}`}
-                  >
-                    Groq Whisper v3
-                  </button>
-                </div>
-              </div>
+              {modelSettingsTab === 'asr' ? (
+                <>
+                  <div>
+                    <label className="text-zinc-400 block mb-1">Active Speech Recognition Engine</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        onClick={() => setAsrEngine('python_engine')}
+                        className={`p-2 rounded-lg border font-semibold ${asrEngine === 'python_engine' ? 'border-fuchsia-500 bg-fuchsia-500/20' : 'border-white/10 bg-[#0a0a12]'}`}
+                      >
+                        Python GPU Engine
+                      </button>
+                      <button
+                        onClick={() => setAsrEngine('groq_whisper')}
+                        className={`p-2 rounded-lg border font-semibold ${asrEngine === 'groq_whisper' ? 'border-fuchsia-500 bg-fuchsia-500/20' : 'border-white/10 bg-[#0a0a12]'}`}
+                      >
+                        Groq Whisper + fallback ASR
+                      </button>
+                    </div>
+                  </div>
 
-              {asrEngine === 'python_engine' ? (
-                <div>
-                  <label className="text-zinc-400 block mb-1">Python Engine URL (Local / Modal / HF Space / Colab)</label>
-                  <input value={engineUrl} onChange={(e) => setEngineUrl(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15" />
-                </div>
+                  {asrEngine === 'python_engine' ? (
+                    <div>
+                      <label className="text-zinc-400 block mb-1">Python Engine URL (Local / Modal / HF Space / Colab)</label>
+                      <input value={engineUrl} onChange={(e) => setEngineUrl(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15" />
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div>
+                        <label className="text-zinc-400 block mb-1">Groq Whisper Model</label>
+                        <select value={groqModel} onChange={(e) => setGroqModel(e.target.value)} className="w-full px-2 py-2 rounded-lg bg-[#0a0a12] border border-white/15">
+                          <option value="whisper-large-v3">whisper-large-v3 (Best accuracy)</option>
+                          <option value="whisper-large-v3-turbo">whisper-large-v3-turbo (Fastest)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-zinc-400 block mb-1">Optional Groq API Key (blank uses Vercel env)</label>
+                        <input
+                          type="password"
+                          value={groqKey}
+                          onChange={(e) => {
+                            setGroqKey(e.target.value);
+                            try { localStorage.setItem(GROQ_KEY_STORAGE, e.target.value); } catch {}
+                          }}
+                          placeholder="gsk_..."
+                          className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15"
+                        />
+                      </div>
+                      <p className="text-[10px] text-zinc-500">
+                        If Groq fails, the server can fall back to Cloudflare Whisper or Deepgram when those keys are configured.
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-zinc-400 block mb-1">Audio Mode</label>
+                      <select value={contentType} onChange={(e) => setContentType(e.target.value)} className="w-full px-2 py-2 rounded-lg bg-[#0a0a12] border border-white/15">
+                        <option value="song">Song (Whisper + LRCLIB + Alaap)</option>
+                        <option value="voiceover">Voiceover (Direct Speech)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-zinc-400 block mb-1">Language Hint</label>
+                      <select value={languageHint} onChange={(e) => setLanguageHint(e.target.value)} className="w-full px-2 py-2 rounded-lg bg-[#0a0a12] border border-white/15">
+                        <option value="auto">Auto-Detect</option>
+                        <option value="hindi">Hindi / Bollywood</option>
+                        <option value="hinglish">Hinglish (Auto)</option>
+                        <option value="english">English</option>
+                        <option value="punjabi">Punjabi</option>
+                      </select>
+                    </div>
+                  </div>
+                </>
               ) : (
-                <div className="space-y-2.5">
+                <>
                   <div>
-                    <label className="text-zinc-400 block mb-1">Groq Whisper Model</label>
-                    <select value={groqModel} onChange={(e) => setGroqModel(e.target.value)} className="w-full px-2 py-2 rounded-lg bg-[#0a0a12] border border-white/15">
-                      <option value="whisper-large-v3">whisper-large-v3 (Best accuracy)</option>
-                      <option value="whisper-large-v3-turbo">whisper-large-v3-turbo (Fastest)</option>
-                    </select>
+                    <label className="text-zinc-400 block mb-1">Transliteration Architecture</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        ['llm', 'LLM Provider'],
+                        ['indicxlit', 'IndicXlit'],
+                        ['hybrid', 'Hybrid'],
+                      ].map(([value, label]) => (
+                        <button
+                          key={value}
+                          onClick={() => {
+                            setTranslitMode(value);
+                            try { localStorage.setItem(TRANSLIT_MODE_STORAGE, value); } catch {}
+                          }}
+                          className={`p-2 rounded-lg border font-semibold ${translitMode === value ? 'border-fuchsia-500 bg-fuchsia-500/20' : 'border-white/10 bg-[#0a0a12]'}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div>
-                    <label className="text-zinc-400 block mb-1">Optional Groq API Key (blank uses Vercel env)</label>
-                    <input
-                      type="password"
-                      value={groqKey}
-                      onChange={(e) => {
-                        setGroqKey(e.target.value);
-                        try { localStorage.setItem(GROQ_KEY_STORAGE, e.target.value); } catch {}
-                      }}
-                      placeholder="gsk_..."
-                      className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15"
-                    />
-                  </div>
-                </div>
+
+                  {translitMode !== 'indicxlit' && (
+                    <>
+                      <div>
+                        <label className="text-zinc-400 block mb-1">OpenAI-Compatible Provider URL</label>
+                        <input
+                          value={llmProviderUrl}
+                          onChange={(e) => {
+                            setLlmProviderUrl(e.target.value);
+                            try { localStorage.setItem(LLM_PROVIDER_URL_STORAGE, e.target.value); } catch {}
+                          }}
+                          placeholder="https://api.deepseek.com/v1/chat/completions"
+                          className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15 font-mono text-[11px]"
+                        />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="col-span-2">
+                          <label className="text-zinc-400 block mb-1">LLM API Key</label>
+                          <input
+                            type="password"
+                            value={geminiKey}
+                            onChange={(e) => {
+                              setGeminiKey(e.target.value);
+                              try { localStorage.setItem(GEMINI_KEY_STORAGE, e.target.value); } catch {}
+                            }}
+                            placeholder="Provider API key"
+                            className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-zinc-400 block mb-1">Model</label>
+                          <input
+                            value={geminiModel}
+                            onChange={(e) => {
+                              setGeminiModel(e.target.value);
+                              try { localStorage.setItem(GEMINI_MODEL_STORAGE, e.target.value); } catch {}
+                            }}
+                            className="w-full px-2 py-2 rounded-lg bg-[#0a0a12] border border-white/15 font-mono text-[11px]"
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-zinc-500">
+                        Leave the provider URL blank to use the server-configured Inferway/Groq fallback chain.
+                      </p>
+                    </>
+                  )}
+
+                  {translitMode !== 'llm' && (
+                    <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/10 p-3 text-emerald-100">
+                      IndicXlit is a separate CTranslate2 model hosted on Modal. It is used only when selected here.
+                    </div>
+                  )}
+                </>
               )}
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-zinc-400 block mb-1">Audio Mode</label>
-                  <select value={contentType} onChange={(e) => setContentType(e.target.value)} className="w-full px-2 py-2 rounded-lg bg-[#0a0a12] border border-white/15">
-                    <option value="song">Song (Whisper + LRCLIB + Alaap)</option>
-                    <option value="voiceover">Voiceover (Direct Speech)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-zinc-400 block mb-1">Language Hint</label>
-                  <select value={languageHint} onChange={(e) => setLanguageHint(e.target.value)} className="w-full px-2 py-2 rounded-lg bg-[#0a0a12] border border-white/15">
-                    <option value="auto">Auto-Detect</option>
-                    <option value="hindi">Hindi / Bollywood</option>
-                    <option value="hinglish">Hinglish (Auto)</option>
-                    <option value="english">English</option>
-                    <option value="punjabi">Punjabi</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <div className="col-span-2">
-                  <label className="text-zinc-400 block mb-1">Optional Gemini API Key (LRCLIB fix & EN+हिंदी)</label>
-                  <input
-                    type="password"
-                    value={geminiKey}
-                    onChange={(e) => {
-                      setGeminiKey(e.target.value);
-                      try { localStorage.setItem(GEMINI_KEY_STORAGE, e.target.value); } catch {}
-                    }}
-                    placeholder="AIza..."
-                    className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15"
-                  />
-                </div>
-                <div>
-                  <label className="text-zinc-400 block mb-1">Gemini Model</label>
-                  <input
-                    value={geminiModel}
-                    onChange={(e) => {
-                      setGeminiModel(e.target.value);
-                      try { localStorage.setItem(GEMINI_MODEL_STORAGE, e.target.value); } catch {}
-                    }}
-                    className="w-full px-2 py-2 rounded-lg bg-[#0a0a12] border border-white/15 font-mono text-[11px]"
-                  />
-                </div>
-              </div>
             </div>
             <button
               onClick={() => {

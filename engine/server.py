@@ -17,6 +17,7 @@ import shutil
 import tempfile
 import time
 import uuid
+from base64 import b64encode
 from typing import Optional
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
@@ -94,6 +95,7 @@ async def api_transcribe(
     song_title: str = Form(""),
     artist_name: str = Form(""),
     reference_lyrics: str = Form(""),
+    skip_enrichment: bool = Form(False),
     auto_fetch_lrclib: bool = Form(True),
     enable_alaap_extend: bool = Form(True),
     max_words_per_line: int = Form(6, ge=1, le=20),
@@ -157,14 +159,23 @@ async def api_transcribe(
                 "waveform": [],
             }
 
-        # STAGE 4: Timestamp-Locked Dual-Script & Strict Alaap-Only Stylizer
-        enriched_lines = await run_in_threadpool(
-            enrich_lines_with_scripts_and_alaap,
-            sustain_out["lines"],
-            asr_out["detected_language"],
-            x_gemini_key or CONFIG.gemini_api_key,
-            (x_gemini_model or CONFIG.gemini_model).strip(),
-        )
+        # STAGE 4: Optional server-side dual-script enrichment.
+        # The browser can choose a separate LLM or IndicXlit architecture.
+        if skip_enrichment:
+            enriched_lines = sustain_out["lines"]
+        else:
+            enriched_lines = await run_in_threadpool(
+                enrich_lines_with_scripts_and_alaap,
+                sustain_out["lines"],
+                asr_out["detected_language"],
+                x_gemini_key or CONFIG.gemini_api_key,
+                (x_gemini_model or CONFIG.gemini_model).strip(),
+            )
+
+        audio_base64 = None
+        if sustain_out["duration"] <= 120:
+            with open(sep_info["full_wav"], "rb") as audio_file:
+                audio_base64 = b64encode(audio_file.read()).decode("ascii")
 
         elapsed = round(time.perf_counter() - t0, 2)
         return {
@@ -177,10 +188,13 @@ async def api_transcribe(
                 "lrclib_matched": bool(lrclib_match),
                 "alaap_words_detected": sustain_out["alaap_count"],
                 "total_words": sum(len(line.get("words", [])) for line in enriched_lines),
+                "asr_provider": "python_engine:stable_ts_faster_whisper",
+                "enrichment_mode": "browser" if skip_enrichment else "server",
             },
             "duration": sustain_out["duration"],
             "waveform": sustain_out["waveform"],
             "lines": enriched_lines,
+            "audio_base64": audio_base64,
         }
     except Exception as exc:
         logger.exception("Pipeline failed for job %s", job_id)

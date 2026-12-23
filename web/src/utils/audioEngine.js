@@ -49,7 +49,8 @@ export async function searchSongLyricsLRCLIB(query, engineUrl = '') {
 }
 
 export async function transcribeWithPrecisionEngine({
-  file, engineUrl, language, contentType, songTitle, referenceLyrics, geminiKey, geminiModel,
+  file, engineUrl, language, contentType, songTitle, referenceLyrics,
+  geminiKey, geminiModel, skipEnrichment = false,
 }) {
   const fd = new FormData();
   fd.append('file', file);
@@ -57,6 +58,7 @@ export async function transcribeWithPrecisionEngine({
   fd.append('content_type', contentType || 'song');
   if (songTitle) fd.append('song_title', songTitle);
   if (referenceLyrics) fd.append('reference_lyrics', referenceLyrics);
+  fd.append('skip_enrichment', skipEnrichment ? 'true' : 'false');
   const headers = {
     ...(geminiKey ? { 'X-Gemini-Key': geminiKey } : {}),
     ...(geminiModel ? { 'X-Gemini-Model': geminiModel } : {}),
