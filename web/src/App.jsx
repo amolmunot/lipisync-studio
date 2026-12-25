@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   MEGA_TEMPLATES,
   MEGA_TEMPLATE_CATEGORIES,
@@ -28,6 +29,7 @@ import {
   searchSongLyricsLRCLIB, transcribeWithPrecisionEngine,
   checkEngineHealth, deterministicAlaapStretch, generateAiVibeStyle
 } from './utils/audioEngine';
+import FloatingDevanagariKeyboard from './components/FloatingDevanagariKeyboard';
 import {
   exportSRT, exportVTT, exportProjectJSON, exportWebMVideo,
   downloadTextFile, getWordDisplayText
@@ -35,6 +37,100 @@ import {
 
 const GROQ_KEY_STORAGE = 'lipisync_groq_api_key';
 const GEMINI_KEY_STORAGE = 'lipisync_gemini_api_key';
+
+const PROVIDER_NAME_TO_URL = {
+  openai: 'https://api.openai.com/v1/chat/completions',
+  deepseek: 'https://api.deepseek.com/v1/chat/completions',
+  groq: 'https://api.groq.com/openai/v1/chat/completions',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+  google: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+  openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+  together: 'https://api.together.xyz/v1/chat/completions',
+  togetherai: 'https://api.together.xyz/v1/chat/completions',
+  fireworks: 'https://api.fireworks.ai/inference/v1/chat/completions',
+  fireworksai: 'https://api.fireworks.ai/inference/v1/chat/completions',
+  mistral: 'https://api.mistral.ai/v1/chat/completions',
+  perplexity: 'https://api.perplexity.ai/chat/completions',
+  xai: 'https://api.x.ai/v1/chat/completions',
+  grok: 'https://api.x.ai/v1/chat/completions',
+  deepinfra: 'https://api.deepinfra.com/v1/openai/chat/completions',
+  cerebras: 'https://api.cerebras.ai/v1/chat/completions',
+  cohere: 'https://api.cohere.ai/compatibility/v1/chat/completions',
+  novita: 'https://api.novita.ai/v3/openai/chat/completions',
+  siliconflow: 'https://api.siliconflow.com/v1/chat/completions',
+  sambanova: 'https://api.sambanova.ai/v1/chat/completions',
+  hyperbolic: 'https://api.hyperbolic.xyz/v1/chat/completions',
+  anyscale: 'https://api.endpoints.anyscale.com/v1/chat/completions',
+  inferway: 'https://api.inferway.ai/v1/chat/completions',
+  huggingface: 'https://router.huggingface.co/v1/chat/completions',
+  ollama: 'http://localhost:11434/v1/chat/completions',
+  lmstudio: 'http://localhost:1234/v1/chat/completions',
+};
+
+function resolveProviderUrlInput(raw) {
+  const txt = String(raw || '').trim();
+  if (!txt) return '';
+  if (/^https?:\/\//i.test(txt)) return txt;
+  const slug = txt.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (PROVIDER_NAME_TO_URL[slug]) return PROVIDER_NAME_TO_URL[slug];
+  for (const [k, url] of Object.entries(PROVIDER_NAME_TO_URL)) {
+    if (k.startsWith(slug) && slug.length >= 3) return url;
+  }
+  return '';
+}
+
+const AMBIGUOUS_PROVIDER_PRESETS = [
+  ['https://api.openai.com/v1/chat/completions', 'OpenAI (api.openai.com)'],
+  ['https://api.deepseek.com/v1/chat/completions', 'DeepSeek (api.deepseek.com)'],
+  ['https://api.together.xyz/v1/chat/completions', 'Together AI (api.together.xyz)'],
+  ['https://api.fireworks.ai/inference/v1/chat/completions', 'Fireworks AI (api.fireworks.ai)'],
+  ['https://api.mistral.ai/v1/chat/completions', 'Mistral AI (api.mistral.ai)'],
+  ['https://api.perplexity.ai/chat/completions', 'Perplexity (api.perplexity.ai)'],
+  ['__custom__', 'Custom OpenAI-compatible URL...'],
+];
+
+const LLM_PROVIDER_LABELS = {
+  gemini: 'Gemini (Auto-detected)',
+  groq: 'Groq (Auto-detected)',
+  openrouter: 'OpenRouter (Auto-detected)',
+  anthropic: 'Anthropic (Auto-detected)',
+  xai: 'xAI (Auto-detected)',
+  inferway: 'Inferway',
+  deepseek: 'DeepSeek',
+  openai: 'OpenAI',
+};
+
+const LLM_MODEL_CATALOG = [
+  { id: 'gemini-2.5-flash', provider: 'gemini', label: 'Gemini 2.5 Flash (Fast, default)' },
+  { id: 'gemini-2.5-pro', provider: 'gemini', label: 'Gemini 2.5 Pro' },
+  { id: 'gemini-2.0-flash', provider: 'gemini', label: 'Gemini 2.0 Flash' },
+  { id: 'openai/gpt-oss-120b', provider: 'groq', label: 'Groq GPT-OSS 120B' },
+  { id: 'qwen/qwen3.8-27b', provider: 'groq', label: 'Groq Qwen 3.8 27B' },
+  { id: 'openai/gpt-oss-20b', provider: 'groq', label: 'Groq GPT-OSS 20B' },
+  { id: 'llama-3.3-70b-versatile', provider: 'groq', label: 'Groq Llama 3.3 70B' },
+  { id: 'qwen/qwen4-35b-a3b-uncensored', provider: 'inferway', label: 'Inferway Qwen4 35B-A3B' },
+  { id: 'google/gemini-2.5-flash', provider: 'openrouter', label: 'OpenRouter Gemini 2.5 Flash' },
+  { id: 'anthropic/claude-3.5-sonnet', provider: 'openrouter', label: 'OpenRouter Claude 3.5 Sonnet' },
+  { id: 'deepseek-chat', provider: 'deepseek', label: 'DeepSeek Chat' },
+  { id: 'deepseek-reasoner', provider: 'deepseek', label: 'DeepSeek Reasoner' },
+  { id: 'gpt-4o-mini', provider: 'openai', label: 'OpenAI GPT-4o Mini' },
+  { id: 'gpt-4.1-mini', provider: 'openai', label: 'OpenAI GPT-4.1 Mini' },
+  { id: 'claude-3-5-sonnet-latest', provider: 'anthropic', label: 'Claude 3.5 Sonnet' },
+  { id: 'grok-2-latest', provider: 'xai', label: 'xAI Grok 2' },
+];
+
+function detectLlmProviderFromKey(apiKey) {
+  const k = String(apiKey || '').trim();
+  if (!k) return null;
+  if (k.startsWith('AIza')) return 'gemini';
+  if (k.startsWith('gsk_')) return 'groq';
+  if (k.startsWith('sk-or-v1-') || k.startsWith('sk-or-')) return 'openrouter';
+  if (k.startsWith('sk-ant-')) return 'anthropic';
+  if (k.startsWith('xai-')) return 'xai';
+  return 'ambiguous';
+}
+
+
 const GEMINI_MODEL_STORAGE = 'lipisync_gemini_model';
 const LLM_PROVIDER_URL_STORAGE = 'lipisync_llm_provider_url';
 const TRANSLIT_MODE_STORAGE = 'lipisync_translit_mode';
@@ -83,34 +179,34 @@ function getExportDimensions(aspectId, sourceWidth = 0, sourceHeight = 0, qualit
     if (ratio >= 1) return { width: longSide, height: Math.max(2, Math.round(longSide / ratio)) };
     return { width: Math.max(2, Math.round(longSide * ratio)), height: longSide };
   }
-
-  function reflowCaptionLines(lines, captionLineCount, wordsPerLine) {
-    const maxWords = Math.max(1, captionLineCount) * Math.max(1, wordsPerLine);
-    const next = [];
-    lines.forEach((line, lineIndex) => {
-      const words = line.words || [];
-      if (!words.length) return;
-      for (let offset = 0; offset < words.length; offset += maxWords) {
-        const chunk = words.slice(offset, offset + maxWords);
-        const chunkIndex = Math.floor(offset / maxWords);
-        next.push({
-          ...line,
-          id: `${line.id || `line_${lineIndex}`}_caption_${chunkIndex}`,
-          start: chunk[0]?.start ?? line.start,
-          end: chunk[chunk.length - 1]?.end ?? line.end,
-          display_end: chunk[chunk.length - 1]?.end ?? line.display_end ?? line.end,
-          words: chunk,
-          has_alaap: chunk.some((word) => word.is_alaap),
-        });
-      }
-    });
-    return next;
-  }
   if (aspectId === '9:16') return { width: Math.round(longSide * 9 / 16), height: longSide };
   if (aspectId === '4:5') return { width: Math.round(longSide * 4 / 5), height: longSide };
   if (aspectId === '1:1') return { width: longSide, height: longSide };
   if (aspectId === '16:9') return { width: longSide, height: Math.round(longSide * 9 / 16) };
   return { width: Math.round(longSide * 9 / 16), height: longSide };
+}
+
+function reflowCaptionLines(lines, captionLineCount, wordsPerLine) {
+  const maxWords = Math.max(1, captionLineCount) * Math.max(1, wordsPerLine);
+  const next = [];
+  lines.forEach((line, lineIndex) => {
+    const words = line.words || [];
+    if (!words.length) return;
+    for (let offset = 0; offset < words.length; offset += maxWords) {
+      const chunk = words.slice(offset, offset + maxWords);
+      const chunkIndex = Math.floor(offset / maxWords);
+      next.push({
+        ...line,
+        id: `${line.id || `line_${lineIndex}`}_caption_${chunkIndex}`,
+        start: chunk[0]?.start ?? line.start,
+        end: chunk[chunk.length - 1]?.end ?? line.end,
+        display_end: chunk[chunk.length - 1]?.end ?? line.display_end ?? line.end,
+        words: chunk,
+        has_alaap: chunk.some((word) => word.is_alaap),
+      });
+    }
+  });
+  return next;
 }
 
 const DEVA_VOWELS = {
@@ -1569,6 +1665,10 @@ export default function App() {
   const [translitMode, setTranslitMode] = useState(() => {
     try { return localStorage.getItem(TRANSLIT_MODE_STORAGE) || 'llm'; } catch { return 'llm'; }
   });
+  const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
+  const [modelSearchQuery, setModelSearchQuery] = useState('');
+  const [activeHindiEdit, setActiveHindiEdit] = useState(null);
+  const activeHindiInputRef = useRef(null);
   const [modelSettingsTab, setModelSettingsTab] = useState('asr');
   const [groqModel, setGroqModel] = useState('whisper-large-v3');
   const [contentType, setContentType] = useState('song'); // 'song' | 'voiceover'
@@ -2311,22 +2411,73 @@ export default function App() {
     e.target.value = '';
   };
 
+  const seekPreviewForExport = async (targetTime) => {
+    flushSync(() => setCurrentTime(targetTime));
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))
+    );
+  };
+
+  const restorePreviewAfterExport = (timeSec, shouldPlay) => {
+    flushSync(() => setCurrentTime(timeSec));
+    if (mediaRef.current) mediaRef.current.currentTime = timeSec;
+    if (engineAudioRef.current) engineAudioRef.current.currentTime = timeSec;
+    if (shouldPlay) {
+      const nativeStream =
+        mediaRef.current?.captureStream?.() ||
+        mediaRef.current?.mozCaptureStream?.();
+      const nativeHasAudio = nativeStream?.getAudioTracks().length > 0;
+      const fallbackAudio = engineAudioRef.current && !nativeHasAudio;
+      Promise.all([
+        mediaRef.current?.play(),
+        fallbackAudio ? engineAudioRef.current.play() : Promise.resolve(),
+      ])
+        .then(() => setIsPlaying(true))
+        .catch((err) => {
+          setIsPlaying(false);
+          setPipelineWarning(`Preview could not resume after export: ${err.message}`);
+        });
+    } else {
+      setIsPlaying(false);
+    }
+  };
+
   const handleExportVideo = async (format = 'webm') => {
+    const exportStartTime = mediaRef.current?.currentTime ?? currentTime;
+    const wasPlaying = isPlaying;
+    flushSync(() => setIsPlaying(false));
     setExportProgress(1);
     try {
-      await exportWebMVideo({
+      const result = await exportWebMVideo({
         mediaEl: mediaRef.current,
+        fallbackAudioEl: engineAudioRef.current,
         mediaIsVideo,
         duration,
         lines,
         scriptMode,
+        bilingualStackMode,
         revealMode,
+        wordTransition,
+        transitionSpeed,
+        motionEffect,
+        sizingStyle,
         alaapVisualEffect,
         latinFont,
         devanagariFont,
         primaryColor,
         accentColor,
+        paletteColors: activePalette,
+        hudOverlay,
+        strokeWidth,
+        shadowBlur,
+        pillBg,
+        letterSpacing,
+        textAlign,
+        rotation,
+        boxX,
         boxY,
+        boxWidth,
+        boxHeight,
         syncOffset,
         textCase,
         template: activeTemplateObj,
@@ -2335,7 +2486,7 @@ export default function App() {
         height: exportDimensions.height,
         fit: aspectMode === 'original' ? 'contain' : 'cover',
         frameRate,
-        videoBitsPerSecond: qualityMode === '4k' ? 35_000_000 : qualityMode === '2k' ? 16_000_000 : 8_000_000,
+        videoBitsPerSecond: qualityMode === '4k' ? 45_000_000 : qualityMode === '2k' ? 24_000_000 : 12_000_000,
         filename: `lipisync-${aspectMode.replace(':', 'x')}.${format}`,
         format,
         includeBackground: exportBackgroundMode === 'with_background',
@@ -2344,12 +2495,24 @@ export default function App() {
         previewStageEl: stageRef.current,
         wordsPerLine: captionWordsPerLine,
         onProgress: setExportProgress,
+        onSeekPreview: seekPreviewForExport,
+        onFormatResolved: ({ requestedFormat, actualFormat, filename: outName }) => {
+          if (requestedFormat !== actualFormat) {
+            setStatusLog(
+              `Browser recorded ${actualFormat.toUpperCase()} instead of ${requestedFormat.toUpperCase()} — saved as ${outName}.`
+            );
+          }
+        },
       });
+      if (result?.filename) {
+        setStatusLog(`Exported ${result.filename} (${Math.round(duration)}s).`);
+      }
     } catch (err) {
       const message = err?.message || 'Unknown export error';
       setPipelineWarning(`Video export failed: ${message}`);
       setStatusLog(`Video export failed: ${message}`);
     } finally {
+      restorePreviewAfterExport(exportStartTime, wasPlaying);
       setTimeout(() => setExportProgress(null), 1200);
     }
   };
@@ -2364,21 +2527,41 @@ export default function App() {
       return;
     }
 
+    const exportStartTime = mediaRef.current?.currentTime ?? currentTime;
+    const wasPlaying = isPlaying;
+    flushSync(() => setIsPlaying(false));
     setExportProgress(1);
     try {
-      const blob = await exportWebMVideo({
+      const result = await exportWebMVideo({
         mediaEl: mediaRef.current,
+        fallbackAudioEl: engineAudioRef.current,
         mediaIsVideo,
         duration,
         lines,
         scriptMode,
+        bilingualStackMode,
         revealMode,
+        wordTransition,
+        transitionSpeed,
+        motionEffect,
+        sizingStyle,
         alaapVisualEffect,
         latinFont,
         devanagariFont,
         primaryColor,
         accentColor,
+        paletteColors: activePalette,
+        hudOverlay,
+        strokeWidth,
+        shadowBlur,
+        pillBg,
+        letterSpacing,
+        textAlign,
+        rotation,
+        boxX,
         boxY,
+        boxWidth,
+        boxHeight,
         syncOffset,
         textCase,
         template: activeTemplateObj,
@@ -2387,7 +2570,7 @@ export default function App() {
         height: exportDimensions.height,
         fit: aspectMode === 'original' ? 'contain' : 'cover',
         frameRate,
-        videoBitsPerSecond: qualityMode === '4k' ? 35_000_000 : qualityMode === '2k' ? 16_000_000 : 8_000_000,
+        videoBitsPerSecond: qualityMode === '4k' ? 45_000_000 : qualityMode === '2k' ? 24_000_000 : 12_000_000,
         filename: `lipisync-${aspectMode.replace(':', 'x')}.mp4`,
         format: 'mp4',
         download: false,
@@ -2397,17 +2580,18 @@ export default function App() {
         previewStageEl: stageRef.current,
         wordsPerLine: captionWordsPerLine,
         onProgress: setExportProgress,
+        onSeekPreview: seekPreviewForExport,
       });
-      const file = new File([blob], `lipisync-${aspectMode.replace(':', 'x')}.mp4`, {
-        type: 'video/mp4',
-      });
+
+      const mime = result.format === 'mp4' ? 'video/mp4' : 'video/webm';
+      const file = new File([result.blob], result.filename, { type: mime });
       const shareData = {
         files: [file],
         title: 'LipiSync Reel',
         text: 'Created with LipiSync',
       };
       if (!navigator.canShare(shareData)) {
-        throw new Error('This browser cannot share MP4 files from the web.');
+        throw new Error(`This browser cannot share ${result.format.toUpperCase()} files from the web.`);
       }
       await navigator.share(shareData);
       setStatusLog('Share sheet opened. Choose Instagram Reels or Edits.');
@@ -2418,6 +2602,7 @@ export default function App() {
         setStatusLog(`Share failed: ${message}`);
       }
     } finally {
+      restorePreviewAfterExport(exportStartTime, wasPlaying);
       setTimeout(() => setExportProgress(null), 1200);
     }
   };
@@ -2734,7 +2919,7 @@ export default function App() {
             )}
 
             {showSafeZone && (
-              <div className="absolute inset-0 pointer-events-none z-20">
+              <div data-export-ignore="1" className="absolute inset-0 pointer-events-none z-20">
                 <div className="absolute top-0 inset-x-0 h-14 bg-red-500/15 border-b border-dashed border-red-400/50 text-[9px] text-red-200 p-2">IG Top Bar</div>
                 <div className="absolute right-0 top-1/2 -translate-y-1/2 w-12 h-48 bg-red-500/15 border-l border-dashed border-red-400/50" />
                 <div className="absolute bottom-0 inset-x-0 h-28 bg-red-500/15 border-t border-dashed border-red-400/50 text-[9px] text-red-200 p-2">IG Caption & Audio Area</div>
@@ -2744,6 +2929,7 @@ export default function App() {
             {/* Zero-Jump Top-Anchored Draggable + Resizable Caption Box */}
             <div
               ref={captionBoxRef}
+              data-export-caption="1"
               onPointerDown={startDrag}
               style={{
                 left: `${boxX}%`,
@@ -2797,7 +2983,7 @@ export default function App() {
             </div>
 
             {/* Subtle bottom media label chip (v6 aesthetic) */}
-            <div className="absolute bottom-3 inset-x-3 z-10 pointer-events-none flex items-center justify-between">
+            <div data-export-ignore="1" className="absolute bottom-3 inset-x-3 z-10 pointer-events-none flex items-center justify-between">
               <div className="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur border border-white/10 text-[10px] text-zinc-300 truncate max-w-[230px]">
                 {mediaName}
               </div>
@@ -3598,7 +3784,7 @@ export default function App() {
                     {isEditing ? (
                       <div className="space-y-1.5">
                         <p className="text-[10px] text-zinc-500">
-                          Hindi fields use your device&apos;s selected Hindi keyboard. Suggestions are supplied by that keyboard.
+                          Tap any Hindi field below to open the floating Devanagari keyboard with live word suggestions.
                         </p>
                         {line.words.map((w, wIdx) => (
                           <div key={w.id} className="grid grid-cols-12 gap-1.5 items-center text-xs">
@@ -3610,6 +3796,14 @@ export default function App() {
                             />
                             <input
                               value={w.hi}
+                              onFocus={(e) => {
+                                activeHindiInputRef.current = e.target;
+                                setActiveHindiEdit({ lIdx, wIdx });
+                              }}
+                              onClick={(e) => {
+                                activeHindiInputRef.current = e.target;
+                                setActiveHindiEdit({ lIdx, wIdx });
+                              }}
                               onChange={(e) => updateWordField(lIdx, wIdx, 'hi', e.target.value)}
                               placeholder="हिंदी"
                               lang="hi-IN"
@@ -3885,81 +4079,222 @@ export default function App() {
                   </div>
                 </>
               ) : (
-                <>
-                  <div>
-                    <label className="text-zinc-400 block mb-1">Transliteration Architecture</label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        ['llm', 'LLM Provider'],
-                        ['indicxlit', 'IndicXlit'],
-                        ['hybrid', 'Hybrid'],
-                      ].map(([value, label]) => (
-                        <button
-                          key={value}
-                          onClick={() => {
-                            setTranslitMode(value);
-                            try { localStorage.setItem(TRANSLIT_MODE_STORAGE, value); } catch {}
-                          }}
-                          className={`p-2 rounded-lg border font-semibold ${translitMode === value ? 'border-fuchsia-500 bg-fuchsia-500/20' : 'border-white/10 bg-[#0a0a12]'}`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                (() => {
+                  const detectedProvider = detectLlmProviderFromKey(geminiKey);
+                  const needsManualUrl = detectedProvider === 'ambiguous' || Boolean(String(llmProviderUrl || '').trim());
+                  const searchNeedle = String(modelSearchQuery || '').trim().toLowerCase();
+                  const baseCatalog =
+                    detectedProvider && detectedProvider !== 'ambiguous'
+                      ? LLM_MODEL_CATALOG.filter((m) => m.provider === detectedProvider)
+                      : LLM_MODEL_CATALOG;
+                  const filteredModels = (baseCatalog.length ? baseCatalog : LLM_MODEL_CATALOG).filter(
+                    (m) =>
+                      !searchNeedle ||
+                      m.id.toLowerCase().includes(searchNeedle) ||
+                      m.label.toLowerCase().includes(searchNeedle)
+                  );
+                  const exactMatch = filteredModels.some((m) => m.id.toLowerCase() === searchNeedle);
 
-                  {translitMode !== 'indicxlit' && (
+                  return (
                     <>
                       <div>
-                        <label className="text-zinc-400 block mb-1">OpenAI-Compatible Provider URL</label>
-                        <input
-                          value={llmProviderUrl}
+                        <label className="text-zinc-400 block mb-1">Transliteration Mode</label>
+                        <select
+                          value={translitMode}
                           onChange={(e) => {
-                            setLlmProviderUrl(e.target.value);
-                            try { localStorage.setItem(LLM_PROVIDER_URL_STORAGE, e.target.value); } catch {}
+                            const val = e.target.value;
+                            setTranslitMode(val);
+                            try { localStorage.setItem(TRANSLIT_MODE_STORAGE, val); } catch {}
                           }}
-                          placeholder="https://api.deepseek.com/v1/chat/completions"
-                          className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15 font-mono text-[11px]"
-                        />
+                          className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15 text-xs font-semibold"
+                        >
+                          <option value="hybrid">IndicXlit + LLM</option>
+                          <option value="indicxlit">IndicXlit</option>
+                          <option value="llm">LLM</option>
+                        </select>
                       </div>
-                      <div className="grid grid-cols-3 gap-2">
-                        <div className="col-span-2">
-                          <label className="text-zinc-400 block mb-1">LLM API Key</label>
-                          <input
-                            type="password"
-                            value={geminiKey}
-                            onChange={(e) => {
-                              setGeminiKey(e.target.value);
-                              try { localStorage.setItem(GEMINI_KEY_STORAGE, e.target.value); } catch {}
-                            }}
-                            placeholder="Provider API key"
-                            className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-zinc-400 block mb-1">Model</label>
-                          <input
-                            value={geminiModel}
-                            onChange={(e) => {
-                              setGeminiModel(e.target.value);
-                              try { localStorage.setItem(GEMINI_MODEL_STORAGE, e.target.value); } catch {}
-                            }}
-                            className="w-full px-2 py-2 rounded-lg bg-[#0a0a12] border border-white/15 font-mono text-[11px]"
-                          />
-                        </div>
-                      </div>
-                      <p className="text-[10px] text-zinc-500">
-                        Leave the provider URL blank to use the server-configured Inferway/Groq fallback chain.
-                      </p>
-                    </>
-                  )}
 
-                  {translitMode !== 'llm' && (
-                    <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/10 p-3 text-emerald-100">
-                      IndicXlit is a separate CTranslate2 model hosted on Modal. It is used only when selected here.
-                    </div>
-                  )}
-                </>
+                      {translitMode !== 'indicxlit' && (
+                        <>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <div className="flex items-center justify-between mb-1">
+                                <label className="text-zinc-400">API Key (optional)</label>
+                                {detectedProvider && detectedProvider !== 'ambiguous' ? (
+                                  <span className="text-[10px] text-emerald-300 font-semibold">
+                                    {LLM_PROVIDER_LABELS[detectedProvider]}
+                                  </span>
+                                ) : detectedProvider === 'ambiguous' ? (
+                                  <span className="text-[10px] text-amber-300 font-semibold">
+                                    Set Provider URL
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] text-zinc-500">
+                                    Auto failover
+                                  </span>
+                                )}
+                              </div>
+                              <input
+                                type="password"
+                                value={geminiKey}
+                                onChange={(e) => {
+                                  setGeminiKey(e.target.value);
+                                  try { localStorage.setItem(GEMINI_KEY_STORAGE, e.target.value); } catch {}
+                                }}
+                                placeholder="Blank = Vercel / .env failover"
+                                className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15 text-[11px]"
+                              />
+                            </div>
+
+                            <div className="relative">
+                              <label className="text-zinc-400 block mb-1">Model (search or custom)</label>
+                              <input
+                                value={modelDropdownOpen ? modelSearchQuery : (geminiModel || '')}
+                                onFocus={() => {
+                                  setModelSearchQuery('');
+                                  setModelDropdownOpen(true);
+                                }}
+                                onBlur={() => {
+                                  setTimeout(() => setModelDropdownOpen(false), 160);
+                                }}
+                                onChange={(e) => {
+                                  setModelSearchQuery(e.target.value);
+                                  setModelDropdownOpen(true);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && String(modelSearchQuery || '').trim()) {
+                                    e.preventDefault();
+                                    const custom = modelSearchQuery.trim();
+                                    setGeminiModel(custom);
+                                    try { localStorage.setItem(GEMINI_MODEL_STORAGE, custom); } catch {}
+                                    setModelDropdownOpen(false);
+                                  }
+                                }}
+                                placeholder="Search or type model ID..."
+                                className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15 font-mono text-[11px]"
+                              />
+                              {modelDropdownOpen && (
+                                <div className="absolute z-50 left-0 right-0 mt-1 max-h-48 overflow-y-auto rounded-lg bg-[#121220] border border-white/15 shadow-xl">
+                                  {filteredModels.map((m) => (
+                                    <button
+                                      key={`${m.provider}:${m.id}`}
+                                      type="button"
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        setGeminiModel(m.id);
+                                        try { localStorage.setItem(GEMINI_MODEL_STORAGE, m.id); } catch {}
+                                        setModelDropdownOpen(false);
+                                      }}
+                                      className={`w-full text-left px-3 py-1.5 text-[11px] hover:bg-fuchsia-500/20 flex flex-col ${
+                                        geminiModel === m.id ? 'bg-fuchsia-500/15 text-fuchsia-200' : 'text-zinc-200'
+                                      }`}
+                                    >
+                                      <span className="font-mono truncate">{m.id}</span>
+                                      <span className="text-[10px] text-zinc-400 truncate">{m.label}</span>
+                                    </button>
+                                  ))}
+                                  {searchNeedle && !exactMatch && (
+                                    <button
+                                      type="button"
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        const custom = modelSearchQuery.trim();
+                                        setGeminiModel(custom);
+                                        try { localStorage.setItem(GEMINI_MODEL_STORAGE, custom); } catch {}
+                                        setModelDropdownOpen(false);
+                                      }}
+                                      className="w-full text-left px-3 py-2 text-[11px] text-emerald-300 border-t border-white/10 hover:bg-emerald-500/15 font-mono"
+                                    >
+                                      Use custom model: "{modelSearchQuery.trim()}"
+                                    </button>
+                                  )}
+                                  {!filteredModels.length && !searchNeedle && (
+                                    <div className="px-3 py-2 text-[11px] text-zinc-500">No models found</div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {needsManualUrl && (() => {
+                            const presetUrls = AMBIGUOUS_PROVIDER_PRESETS.filter(([u]) => u !== '__custom__').map(([u]) => u);
+                            const selectVal = !llmProviderUrl
+                              ? ''
+                              : presetUrls.includes(llmProviderUrl)
+                                ? llmProviderUrl
+                                : '__custom__';
+                            return (
+                              <div className="space-y-2">
+                                <div>
+                                  <label className="text-zinc-400 block mb-1">
+                                    Provider URL {detectedProvider === 'ambiguous' ? '(select for sk-... keys)' : '(optional override)'}
+                                  </label>
+                                  <select
+                                    value={selectVal}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      const nextUrl = val === '__custom__' ? (presetUrls.includes(llmProviderUrl) ? '' : llmProviderUrl) : val;
+                                      setLlmProviderUrl(nextUrl);
+                                      try { localStorage.setItem(LLM_PROVIDER_URL_STORAGE, nextUrl); } catch {}
+                                    }}
+                                    className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15 text-[11px]"
+                                  >
+                                    <option value="">Choose provider endpoint...</option>
+                                    {AMBIGUOUS_PROVIDER_PRESETS.map(([url, label]) => (
+                                      <option key={url} value={url}>{label}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                                {selectVal === '__custom__' && (() => {
+                                  const resolved = resolveProviderUrlInput(llmProviderUrl);
+                                  const isRawUrl = /^https?:\/\//i.test(String(llmProviderUrl || '').trim());
+                                  return (
+                                    <div className="space-y-1">
+                                      <input
+                                        value={llmProviderUrl}
+                                        onChange={(e) => {
+                                          const rawVal = e.target.value;
+                                          setLlmProviderUrl(rawVal);
+                                          const autoUrl = resolveProviderUrlInput(rawVal);
+                                          try { localStorage.setItem(LLM_PROVIDER_URL_STORAGE, autoUrl || rawVal); } catch {}
+                                        }}
+                                        onBlur={() => {
+                                          const autoUrl = resolveProviderUrlInput(llmProviderUrl);
+                                          if (autoUrl && autoUrl !== llmProviderUrl) {
+                                            setLlmProviderUrl(autoUrl);
+                                            try { localStorage.setItem(LLM_PROVIDER_URL_STORAGE, autoUrl); } catch {}
+                                          }
+                                        }}
+                                        placeholder="Type provider name (e.g. cerebras, sambanova, deepinfra) or URL"
+                                        className="w-full px-3 py-2 rounded-lg bg-[#0a0a12] border border-white/15 font-mono text-[11px]"
+                                      />
+                                      {llmProviderUrl && !isRawUrl && resolved && (
+                                        <p className="text-[10px] text-emerald-300 font-mono truncate">→ {resolved}</p>
+                                      )}
+                                      {llmProviderUrl && !isRawUrl && !resolved && (
+                                        <p className="text-[10px] text-amber-300">Unknown provider name — paste full https://... URL</p>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
+                              </div>
+                            );
+                          })()}
+
+                          <p className="text-[10px] text-zinc-500">
+                            Leave API Key blank to use automatic failover: Gemini → Groq → Inferway → OpenRouter → DeepSeek → OpenAI.
+                          </p>
+                        </>
+                      )}
+
+                      {translitMode !== 'llm' && (
+                        <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/10 p-3 text-emerald-100">
+                          IndicXlit is a separate CTranslate2 model hosted on Modal. It is used only when selected here.
+                        </div>
+                      )}
+                    </>
+                  );
+                })()
               )}
             </div>
             <button
@@ -3974,6 +4309,67 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <FloatingDevanagariKeyboard
+        open={Boolean(activeHindiEdit && lines[activeHindiEdit.lIdx]?.words?.[activeHindiEdit.wIdx])}
+        value={
+          activeHindiEdit
+            ? lines[activeHindiEdit.lIdx]?.words?.[activeHindiEdit.wIdx]?.hi || ''
+            : ''
+        }
+        wordLabel={
+          activeHindiEdit
+            ? lines[activeHindiEdit.lIdx]?.words?.[activeHindiEdit.wIdx]?.en || ''
+            : ''
+        }
+        onInsert={(ch) => {
+          if (!activeHindiEdit) return;
+          const { lIdx, wIdx } = activeHindiEdit;
+          const cur = lines[lIdx]?.words?.[wIdx]?.hi || '';
+          const el = activeHindiInputRef.current;
+          const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : cur.length;
+          const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : cur.length;
+          const next = `${cur.slice(0, start)}${ch}${cur.slice(end)}`;
+          updateWordField(lIdx, wIdx, 'hi', next);
+          requestAnimationFrame(() => {
+            if (el) {
+              const p = start + ch.length;
+              el.focus();
+              try { el.setSelectionRange(p, p); } catch {}
+            }
+          });
+        }}
+        onReplace={(nextText) => {
+          if (!activeHindiEdit) return;
+          const { lIdx, wIdx } = activeHindiEdit;
+          updateWordField(lIdx, wIdx, 'hi', nextText);
+          requestAnimationFrame(() => {
+            const el = activeHindiInputRef.current;
+            if (el) {
+              el.focus();
+              try { el.setSelectionRange(nextText.length, nextText.length); } catch {}
+            }
+          });
+        }}
+        onBackspace={() => {
+          if (!activeHindiEdit) return;
+          const { lIdx, wIdx } = activeHindiEdit;
+          const cur = lines[lIdx]?.words?.[wIdx]?.hi || '';
+          const el = activeHindiInputRef.current;
+          const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : cur.length;
+          const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : cur.length;
+          const delStart = start === end ? Math.max(0, start - 1) : start;
+          const next = `${cur.slice(0, delStart)}${cur.slice(end)}`;
+          updateWordField(lIdx, wIdx, 'hi', next);
+          requestAnimationFrame(() => {
+            if (el) {
+              el.focus();
+              try { el.setSelectionRange(delStart, delStart); } catch {}
+            }
+          });
+        }}
+        onClose={() => setActiveHindiEdit(null)}
+      />
     </div>
   );
 }

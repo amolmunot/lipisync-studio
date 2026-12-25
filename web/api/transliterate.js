@@ -1,47 +1,51 @@
+// Vercel & local Vite serverless proxy for Modal IndicXlit CTranslate2 endpoint.
+// Reads TRANSLIT_API_URL from Vercel Environment Variables or local .env.
+
+const REQUEST_TIMEOUT_MS = 45000;
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const endpoint = (process.env.TRANSLIT_API_URL || '').trim();
-  if (!endpoint) {
+  const targetUrl = String(process.env.TRANSLIT_API_URL || '').trim();
+  if (!targetUrl) {
     return res.status(503).json({
-      error: 'TRANSLIT_API_URL not configured in Vercel environment variables.',
+      error: 'TRANSLIT_API_URL is not configured in .env or Vercel Environment Variables.',
     });
   }
 
-  const { words = [], lang = 'hi' } = req.body || {};
-  if (!Array.isArray(words) || words.length === 0) {
-    return res.status(200).json({ results: {}, count: 0 });
+  const body = req.body || {};
+  const words = Array.isArray(body.words) ? body.words : [];
+  const lang = String(body.lang || 'hi');
+  if (!words.length) {
+    return res.status(200).json({ results: {} });
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25000);
-
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const headers = { 'Content-Type': 'application/json' };
-    if (process.env.TRANSLIT_SECRET) {
-      headers.Authorization = `Bearer ${process.env.TRANSLIT_SECRET}`;
-    }
-
-    const upstream = await fetch(endpoint, {
+    const resp = await fetch(targetUrl, {
       method: 'POST',
-      headers,
-      body: JSON.stringify({ words: words.slice(0, 600), lang }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ words, lang }),
       signal: controller.signal,
     });
 
-    const data = await upstream.json().catch(() => ({}));
-    if (!upstream.ok) {
-      return res.status(upstream.status).json({
-        error: data?.detail || data?.error || `IndicXlit HTTP ${upstream.status}`,
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      return res.status(resp.status).json({
+        error: data?.error || data?.detail || `IndicXlit HTTP ${resp.status}`,
       });
     }
+
     return res.status(200).json(data);
   } catch (err) {
-    return res.status(502).json({
-      error: err?.message || 'IndicXlit Modal endpoint unreachable',
-    });
+    const msg =
+      err?.name === 'AbortError'
+        ? 'IndicXlit request timed out (Modal cold start).'
+        : err?.message || 'IndicXlit endpoint unreachable';
+    return res.status(502).json({ error: msg });
   } finally {
     clearTimeout(timer);
   }
